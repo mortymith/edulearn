@@ -7,3 +7,6 @@ requires-python = ">=3.10"
 dependencies = [
     "fastapi[standard]>=0.135.1",
 ]
+
+[tool.setuptools.packages.find]
+where = ["app"]  # Tells setuptools to look inside the 'src' directory
