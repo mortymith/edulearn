@@ -8,7 +8,6 @@ A modern, scalable REST API built with FastAPI following best practices and clea
 ├── app/
 │   ├── core/                   # Core configuration and settings
 │   ├── routes/                 # API route handlers
-│   ├── models/                 # Database models 
 │   ├── repositories/           # Data access layer
 │   ├── schemas/                # Pydantic schemas for request/response
 │   ├── services/               # Business logic and service layer
@@ -34,13 +33,8 @@ A modern, scalable REST API built with FastAPI following best practices and clea
 - **`core/`** - Core application configuration
   - Settings management (environment variables)
   - Database configuration
-  - Security setup (JWT, OAuth2)
+  - Security setup
   - Application constants
-
-- **`models/`** - Database models
-  - SQLAlchemy ORM models
-  - Database table definitions
-  - Relationships and constraints
 
 - **`schemas/`** - Pydantic schemas
   - Request/response models
