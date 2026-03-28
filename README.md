@@ -15,9 +15,9 @@ A modern, scalable REST API built with FastAPI following best practices and clea
 │   └── dependencies/           # FastAPI dependencies and DI
 ├── tests/                      # Test suite
 ├── Dockerfile                  # Docker image configuration
-├── compose.yaml          # Multi-container setup
+├── compose.yaml                # Multi-container setup
 ├── .env                        # Environment variables
-└── pyproject.toml            # Python dependencies
+└── pyproject.toml              # Python dependencies
 ```
 
 ## 📁 Directory Overview
@@ -36,6 +36,11 @@ A modern, scalable REST API built with FastAPI following best practices and clea
   - Security setup
   - Application constants
 
+- **`repositories/`** - Encapsulates all database queries and interactions
+  - Provides standard CRUD operations for each entity
+  - Handles complex queries, filtering, and pagination
+  - Creates clean separation between business and data layers
+
 - **`schemas/`** - Pydantic schemas
   - Request/response models
   - Data validation
@@ -46,7 +51,7 @@ A modern, scalable REST API built with FastAPI following best practices and clea
   - Core application logic
   - Data processing and transformations
   - External API integrations
-  - Database operations (via models)
+  - Database operations
 
 - **`utils/`** - Utility functions
   - Helper functions
@@ -134,3 +139,38 @@ pytest --cov=app
 pytest tests/<test_module>.py
 ```
 
+
+## 🧹 Linting & Code Style
+
+This project enforces strict code quality standards using **[Ruff](https://github.com/astral-sh/ruff)** — a blazing-fast Python linter and formatter that replaces Flake8, isort, Black, and more.
+
+### 📋 Enforcement Rules
+
+| Category | Tools Replaced | What We Enforce |
+|----------|---------------|-----------------|
+| **Code Quality** | Flake8, Pyflakes | Real bugs, undefined variables, dead code |
+| **Import Sorting** | isort | Consistent, organized imports |
+| **Code Formatting** | Black | Auto-formatting with Black-compatible style |
+| **Modern Python** | pyupgrade | Use modern syntax (f-strings, pathlib) |
+| **Complexity** | mccabe | Maximum cyclomatic complexity of 10 |
+| **Naming** | pep8-naming | Consistent naming conventions |
+| **Best Practices** | flake8-bugbear, flake8-simplify | Prevent anti-patterns, simplify logic |
+
+### 🔧 Local Development
+
+```bash
+# Install Ruff
+pip install ruff
+
+# Run linter
+ruff check .
+
+# Auto-fix issues (safe fixes only)
+ruff check . --fix
+
+# Format code
+ruff format .
+
+# Run all checks (CI equivalent)
+ruff check . && ruff format . --check
+```

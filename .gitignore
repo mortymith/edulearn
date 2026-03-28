@@ -11,3 +11,33 @@ wheels/
 
 #environment variables 
 .env
+
+# Test artifacts
+test-results/
+coverage_html/
+coverage.xml
+coverage.json
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+junit/
+*.log
+performance_reports/
+locust_reports/
+
+# Test environment
+.env.test
+docker/mongodb-test/data/
+mongodb_test_data/
+
+# IDE
+.vscode/
+.idea/
+
+# Coverage
+.coverage
+.coverage.*
+*.cover
+*.py,cover
+.cache
