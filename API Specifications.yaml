@@ -1,62 +1,43 @@
-openapi: 3.0.1  # Updated to latest minor version
+openapi: 3.0.3
+
 info:
-  title: EduLearn Mobile App API
+  title: EduLearn App API
   description: |
     ## Overview
-    A comprehensive learning platform API that consolidates educational resources for students preparing for high school, college, and international exams such as TOEFL and IGCSE. This API follows RESTful best practices and industry standards for mobile application backends.
-
-    ## Key Features
-    - **User Management**: Phone-based authentication with JWT tokens
-    - **Resource Library**: Curated educational content with advanced filtering
-    - **AI-Powered Assistance**: Contextual learning support using LLMs
-    - **Offline Support**: Download management and sync capabilities
-    - **Progress Tracking**: Granular learning analytics and gamification
-    - **Recommendation Engine**: ML-based personalized content suggestions
+    A comprehensive learning platform API that consolidates educational resources for students
+    preparing for high school, college, and international exams such as TOEFL and IGCSE.
 
     ## Authentication
-    All endpoints except `/auth/*` and `/health` require Bearer token authentication. Tokens expire after 1 hour and can be refreshed using the `/auth/refresh` endpoint.
+    All endpoints except `/auth/*`, `/webhooks/*`, and `/health` require Bearer token authentication.
+    Tokens expire after 1 hour and can be refreshed using the `/auth/refresh` endpoint.
 
     ## Rate Limiting
     - Free tier: 100 requests/minute
     - Premium tier: 1000 requests/minute
     - Admin tier: 5000 requests/minute
 
-    ## Versioning
-    This is v1 of the API. Breaking changes will result in a new version (v2) with deprecation notices provided 6 months in advance.
-
     ## Error Handling
     All errors follow RFC 7807 (Problem Details for HTTP APIs) format.
-
   version: 1.0.0
   contact:
     name: API Support
     email: support@edulearn.com
     url: https://www.edulearn.com/support
-    x-twitter: "@EduLearnAPI"
   license:
     name: Proprietary
     url: https://www.edulearn.com/terms
-  x-logo:
-    url: https://www.edulearn.com/assets/api-logo.png
-    altText: EduLearn API Logo
 
 servers:
   - url: https://api.edulearn.com/v1
     description: Production server
-    variables: {}
   - url: https://staging-api.edulearn.com/v1
     description: Staging server
-    variables: {}
-  - url: http://localhost:3000/v1
+  - url: https://localhost:3000/v1
     description: Local development server
-    variables: {}
 
 tags:
   - name: Authentication
-    description: User authentication and account management endpoints
-    externalDocs:
-      description: Authentication Guide
-      url: https://docs.edulearn.com/auth
+    description: User authentication and account management
   - name: Users
     description: User profile and account management
   - name: Resources
@@ -73,34 +54,32 @@ tags:
     description: Course and resource recommendations
   - name: Admin
     description: Administrative functions and analytics
-    x-roles:
-      - admin
-      - content_manager
   - name: Health
     description: API health and monitoring endpoints
   - name: Webhooks
     description: Webhook endpoints for event notifications
-    externalDocs:
-      description: Webhook Guide
-      url: https://docs.edulearn.com/webhooks
 
+# ---------------------------------------------------------------------------
+# PATHS
+# ---------------------------------------------------------------------------
 paths:
+
+  # =========================================================================
+  # AUTH
+  # =========================================================================
   /auth/register:
     post:
-      tags:
-        - Authentication
+      tags: [Authentication]
       summary: Register a new user
       description: |
         Creates a new user account using phone number registration with SMS verification.
-        
         **Verification Flow:**
-        1. Client sends phone number
-        2. Server sends SMS with 6-digit code
+        1. Client sends phone number + password
+        2. Server sends SMS with 6-digit OTP
         3. Client verifies with `/auth/verify`
-        4. Account created with limited access until email provided
-        
-        **Security Note:** Passwords must meet NIST guidelines for complexity.
+        4. Account becomes fully active
       operationId: registerUser
+      security: []
       requestBody:
         required: true
         content:
@@ -109,143 +88,309 @@ paths:
               $ref: '#/components/schemas/RegistrationRequest'
             examples:
               highSchoolStudent:
-                summary: High School Student Registration
+                summary: High School Student
                 value:
-                  phoneNumber: "+1234567890"
-                  password: "SecureP@ssw0rd123"
-                  confirmPassword: "SecureP@ssw0rd123"
-                  email: "student@highschool.edu"
+                  phoneNumber: "+12125550101"
+                  password: "Placeholder#Pw1"
+                  confirmPassword: "Placeholder#Pw1"
+                  email: "jdoe@school.edu"
                   firstName: "John"
                   lastName: "Doe"
                   educationLevel: "high_school"
+                  examType: "SAT"
                   preferredLanguage: "en"
                   timezone: "America/New_York"
-              internationalStudent:
-                summary: International Student Registration
-                value:
-                  phoneNumber: "+441234567890"
-                  password: "SecureP@ssw0rd123"
-                  confirmPassword: "SecureP@ssw0rd123"
-                  email: "student@international.com"
-                  firstName: "Jane"
-                  lastName: "Smith"
-                  educationLevel: "international"
-                  examType: "TOEFL"
-                  preferredLanguage: "en"
+                  consents:
+                    termsAccepted: true
+                    dataProcessing: true
+                    marketing: false
       responses:
         '201':
-          description: User successfully registered
+          description: User successfully registered — SMS verification sent
           headers:
             Location:
-              schema:
-                type: string
-                format: uri
-              description: URL to retrieve the created user profile
+              schema: { type: string, format: uri }
+              description: URL of the newly created user profile
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthResponse'
               examples:
                 success:
-                  summary: Successful Registration
+                  summary: Registered — verification pending
                   value:
                     success: true
-                    message: "User registered successfully. Verification required."
+                    message: "User registered successfully. Please verify your phone number."
                     data:
                       userId: "usr_12345abcde"
-                      accessToken: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-                      refreshToken: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                      accessToken: "<jwt-access-token>"
+                      refreshToken: "<jwt-refresh-token>"
                       expiresIn: 3600
+                      tokenType: "Bearer"
                       verificationRequired: true
         '400':
-          description: Invalid input or validation error
+          description: Request validation failed
           content:
-            application/problem+json:  # RFC 7807 format
+            application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
               examples:
-                validationError:
-                  summary: Validation Error
+                weakPassword:
+                  summary: Password too weak
                   value:
                     type: "https://api.edulearn.com/errors/validation-error"
                     title: "Validation Error"
                     status: 400
-                    detail: "The request contains invalid fields"
+                    detail: "One or more fields failed validation."
                     instance: "/auth/register"
+                    timestamp: "2024-03-20T15:30:00Z"
+                    requestId: "req_abc123def456"
                     errors:
                       - field: "password"
-                        message: "Password must contain at least one uppercase letter"
+                        message: "Password must contain at least one uppercase letter, one digit, and one special character."
+                        code: "PASSWORD_TOO_WEAK"
+                invalidPhone:
+                  summary: Invalid phone format
+                  value:
+                    type: "https://api.edulearn.com/errors/validation-error"
+                    title: "Validation Error"
+                    status: 400
+                    detail: "One or more fields failed validation."
+                    instance: "/auth/register"
+                    timestamp: "2024-03-20T15:30:00Z"
+                    requestId: "req_abc123def456"
+                    errors:
                       - field: "phoneNumber"
-                        message: "Invalid phone number format"
+                        message: "Phone number must be in E.164 format (e.g. +12125550101)."
+                        code: "INVALID_PHONE_FORMAT"
+                consentMissing:
+                  summary: Terms not accepted
+                  value:
+                    type: "https://api.edulearn.com/errors/validation-error"
+                    title: "Validation Error"
+                    status: 400
+                    detail: "One or more fields failed validation."
+                    instance: "/auth/register"
+                    timestamp: "2024-03-20T15:30:00Z"
+                    requestId: "req_abc123def456"
+                    errors:
+                      - field: "consents.termsAccepted"
+                        message: "You must accept the Terms of Service to register."
+                        code: "TERMS_NOT_ACCEPTED"
         '409':
-          description: User already exists with this phone number or email
+          description: Phone number or email already registered
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                phoneTaken:
+                  summary: Phone number already registered
+                  value:
+                    type: "https://api.edulearn.com/errors/conflict"
+                    title: "Conflict"
+                    status: 409
+                    detail: "An account with this phone number already exists."
+                    instance: "/auth/register"
+                    timestamp: "2024-03-20T15:30:00Z"
+                    requestId: "req_abc123def456"
+                    errors:
+                      - field: "phoneNumber"
+                        message: "This phone number is already associated with an account."
+                        code: "PHONE_ALREADY_REGISTERED"
+                emailTaken:
+                  summary: Email already registered
+                  value:
+                    type: "https://api.edulearn.com/errors/conflict"
+                    title: "Conflict"
+                    status: 409
+                    detail: "An account with this email address already exists."
+                    instance: "/auth/register"
+                    timestamp: "2024-03-20T15:30:00Z"
+                    requestId: "req_abc123def456"
+                    errors:
+                      - field: "email"
+                        message: "This email is already associated with an account."
+                        code: "EMAIL_ALREADY_REGISTERED"
+        '422':
+          description: Semantic validation error (e.g. passwords do not match)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                passwordMismatch:
+                  summary: Passwords do not match
+                  value:
+                    type: "https://api.edulearn.com/errors/unprocessable-entity"
+                    title: "Unprocessable Entity"
+                    status: 422
+                    detail: "The provided data is semantically invalid."
+                    instance: "/auth/register"
+                    timestamp: "2024-03-20T15:30:00Z"
+                    requestId: "req_abc123def456"
+                    errors:
+                      - field: "confirmPassword"
+                        message: "confirmPassword must match password."
+                        code: "PASSWORD_MISMATCH"
         '429':
-          description: Too many registration attempts
+          description: Too many registration attempts — rate limit exceeded
+          headers:
+            Retry-After:
+              schema: { type: integer }
+              description: Seconds to wait before retrying
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                rateLimited:
+                  summary: Rate limit hit
+                  value:
+                    type: "https://api.edulearn.com/errors/rate-limit-exceeded"
+                    title: "Too Many Requests"
+                    status: 429
+                    detail: "You have exceeded the registration rate limit. Please wait before trying again."
+                    instance: "/auth/register"
+                    timestamp: "2024-03-20T15:30:00Z"
+                    requestId: "req_abc123def456"
+        '500':
+          $ref: '#/components/responses/ServerError'
       x-rate-limit:
         limit: 5
         period: 1 hour
 
   /auth/verify:
     post:
-      tags:
-        - Authentication
-      summary: Verify phone number
-      description: Verifies the phone number using SMS code sent during registration
+      tags: [Authentication]
+      summary: Verify phone number via OTP
       operationId: verifyPhoneNumber
+      security: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required:
-                - phoneNumber
-                - verificationCode
+              required: [phoneNumber, verificationCode]
               properties:
                 phoneNumber:
                   type: string
-                  description: Phone number used during registration
+                  pattern: '^\+[1-9]\d{1,14}$'
+                  example: "+12125550101"
                 verificationCode:
                   type: string
                   pattern: '^[0-9]{6}$'
-                  description: 6-digit verification code from SMS
+                  example: "847291"
             examples:
               valid:
+                summary: Valid OTP submission
                 value:
-                  phoneNumber: "+1234567890"
-                  verificationCode: "123456"
+                  phoneNumber: "+12125550101"
+                  verificationCode: "847291"
       responses:
         '200':
-          description: Phone number verified successfully
+          description: Phone number verified — account fully activated
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
+              examples:
+                verified:
+                  summary: Verification successful
+                  value:
+                    success: true
+                    message: "Phone number verified. Your account is now active."
+                    timestamp: "2024-03-20T15:32:00Z"
+                    requestId: "req_bcd234efg567"
         '400':
-          description: Invalid verification code
+          description: Malformed request (wrong format, missing fields)
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                badCode:
+                  summary: OTP format invalid
+                  value:
+                    type: "https://api.edulearn.com/errors/validation-error"
+                    title: "Validation Error"
+                    status: 400
+                    detail: "verificationCode must be exactly 6 digits."
+                    instance: "/auth/verify"
+                    timestamp: "2024-03-20T15:32:00Z"
+                    requestId: "req_bcd234efg567"
+                    errors:
+                      - field: "verificationCode"
+                        message: "Must be a 6-digit numeric code."
+                        code: "INVALID_OTP_FORMAT"
+        '401':
+          description: Verification code is incorrect
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                wrongCode:
+                  summary: Incorrect OTP
+                  value:
+                    type: "https://api.edulearn.com/errors/invalid-otp"
+                    title: "Invalid Verification Code"
+                    status: 401
+                    detail: "The verification code you entered is incorrect."
+                    instance: "/auth/verify"
+                    timestamp: "2024-03-20T15:32:00Z"
+                    requestId: "req_bcd234efg567"
+        '410':
+          description: Verification code has expired
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                expired:
+                  summary: OTP expired
+                  value:
+                    type: "https://api.edulearn.com/errors/otp-expired"
+                    title: "Verification Code Expired"
+                    status: 410
+                    detail: "The verification code has expired. Please request a new one."
+                    instance: "/auth/verify"
+                    timestamp: "2024-03-20T15:32:00Z"
+                    requestId: "req_bcd234efg567"
+        '429':
+          description: Too many failed verification attempts
+          headers:
+            Retry-After:
+              schema: { type: integer }
+              description: Seconds until the lockout period ends
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                tooManyAttempts:
+                  summary: Verification locked
+                  value:
+                    type: "https://api.edulearn.com/errors/rate-limit-exceeded"
+                    title: "Too Many Requests"
+                    status: 429
+                    detail: "Too many failed verification attempts. Please wait 15 minutes before trying again."
+                    instance: "/auth/verify"
+                    timestamp: "2024-03-20T15:32:00Z"
+                    requestId: "req_bcd234efg567"
+        '500':
+          $ref: '#/components/responses/ServerError'
 
   /auth/login:
     post:
-      tags:
-        - Authentication
-      summary: User login
+      tags: [Authentication]
+      summary: Authenticate user and obtain tokens
       description: |
-        Authenticates user credentials and returns JWT tokens.
-        
-        **Rate Limiting:** 5 failed attempts will lock account for 15 minutes.
+        Authenticates user credentials and returns JWT access + refresh tokens.
+        **Rate Limiting:** 5 consecutive failed attempts locks the account for 15 minutes.
       operationId: loginUser
+      security: []
       requestBody:
         required: true
         content:
@@ -253,59 +398,110 @@ paths:
             schema:
               $ref: '#/components/schemas/LoginRequest'
             examples:
-              validCredentials:
-                summary: Valid Login
+              mobileLogin:
+                summary: iOS mobile login
                 value:
-                  phoneNumber: "+1234567890"
-                  password: "SecureP@ssw0rd123"
-                  deviceId: "device_abc123"
+                  phoneNumber: "+12125550101"
+                  password: "Placeholder#Pw1"
+                  deviceId: "device_iphone_abc123"
                   deviceInfo:
                     platform: "ios"
-                    version: "15.0"
-                    model: "iPhone13,2"
+                    version: "17.0"
+                    model: "iPhone15,2"
+                    appVersion: "3.2.1"
       responses:
         '200':
-          description: Successfully authenticated
+          description: Authentication successful — tokens issued
           headers:
             X-RateLimit-Remaining:
-              schema:
-                type: integer
-              description: Remaining requests in current rate limit window
+              schema: { type: integer }
+              description: Remaining login attempts in the current window
+            X-RateLimit-Limit:
+              schema: { type: integer }
+              description: Total login attempts allowed in the window
+            X-RateLimit-Reset:
+              schema: { type: integer }
+              description: Unix timestamp when the rate-limit window resets
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthResponse'
+              examples:
+                success:
+                  summary: Successful login
+                  value:
+                    success: true
+                    message: "Login successful."
+                    data:
+                      userId: "usr_12345abcde"
+                      accessToken: "<jwt-access-token>"
+                      refreshToken: "<jwt-refresh-token>"
+                      expiresIn: 3600
+                      tokenType: "Bearer"
+                      verificationRequired: false
         '401':
-          description: Invalid credentials or account locked
+          description: Invalid credentials or account temporarily locked
           headers:
-            X-RateLimit-Remaining:
-              schema:
-                type: integer
             Retry-After:
-              schema:
-                type: integer
-              description: Seconds to wait before next attempt (when locked)
+              schema: { type: integer }
+              description: Seconds until the lockout period expires (present only when account is locked)
+            X-RateLimit-Remaining:
+              schema: { type: integer }
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                badCredentials:
+                  summary: Wrong phone/password
+                  value:
+                    type: "https://api.edulearn.com/errors/invalid-credentials"
+                    title: "Unauthorized"
+                    status: 401
+                    detail: "The phone number or password you entered is incorrect."
+                    instance: "/auth/login"
+                    timestamp: "2024-03-20T15:35:00Z"
+                    requestId: "req_cde345fgh678"
+                accountLocked:
+                  summary: Account locked after too many failures
+                  value:
+                    type: "https://api.edulearn.com/errors/account-locked"
+                    title: "Account Temporarily Locked"
+                    status: 401
+                    detail: "Your account has been locked after 5 failed attempts. Please try again in 15 minutes or reset your password."
+                    instance: "/auth/login"
+                    timestamp: "2024-03-20T15:35:00Z"
+                    requestId: "req_cde345fgh678"
         '429':
-          description: Too many login attempts
+          description: Login rate limit exceeded
+          headers:
+            Retry-After:
+              schema: { type: integer }
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                rateLimited:
+                  summary: Too many login requests
+                  value:
+                    type: "https://api.edulearn.com/errors/rate-limit-exceeded"
+                    title: "Too Many Requests"
+                    status: 429
+                    detail: "Login rate limit reached. Please wait before trying again."
+                    instance: "/auth/login"
+                    timestamp: "2024-03-20T15:35:00Z"
+                    requestId: "req_cde345fgh678"
+        '500':
+          $ref: '#/components/responses/ServerError'
 
   /auth/refresh:
     post:
-      tags:
-        - Authentication
-      summary: Refresh access token
-      description: |
-        Obtains a new access token using a valid refresh token.
-        
-        **Security:** Refresh tokens are single-use and rotated for security.
+      tags: [Authentication]
+      summary: Rotate access token using refresh token
+      description: Issues a new access token. Refresh tokens are single-use and rotated on every call.
       operationId: refreshToken
+      security: []
       requestBody:
         required: true
         content:
@@ -314,40 +510,67 @@ paths:
               $ref: '#/components/schemas/RefreshTokenRequest'
             examples:
               valid:
+                summary: Valid refresh token
                 value:
-                  refreshToken: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                  refreshToken: "<jwt-refresh-token>"
       responses:
         '200':
-          description: New access token generated
+          description: New access token issued — refresh token rotated
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/TokenResponse'
+              examples:
+                success:
+                  summary: Token refreshed
+                  value:
+                    success: true
+                    data:
+                      accessToken: "<new-jwt-access-token>"
+                      expiresIn: 3600
+                      tokenType: "Bearer"
         '401':
-          description: Invalid or expired refresh token
+          description: Refresh token is invalid, expired, or already used
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                invalidToken:
+                  summary: Refresh token invalid
+                  value:
+                    type: "https://api.edulearn.com/errors/invalid-refresh-token"
+                    title: "Unauthorized"
+                    status: 401
+                    detail: "The refresh token is invalid or has already been used. Please log in again."
+                    instance: "/auth/refresh"
+                    timestamp: "2024-03-20T16:30:00Z"
+                    requestId: "req_def456ghi789"
+                expiredToken:
+                  summary: Refresh token expired
+                  value:
+                    type: "https://api.edulearn.com/errors/refresh-token-expired"
+                    title: "Unauthorized"
+                    status: 401
+                    detail: "Your session has expired. Please log in again."
+                    instance: "/auth/refresh"
+                    timestamp: "2024-03-20T16:30:00Z"
+                    requestId: "req_def456ghi789"
+        '500':
+          $ref: '#/components/responses/ServerError'
       x-rotate-token: true
 
   /auth/logout:
     post:
-      tags:
-        - Authentication
-      summary: User logout
+      tags: [Authentication]
+      summary: Invalidate current session tokens
       description: |
-        Invalidates user session and all active tokens.
-        
-        **Behavior:** 
-        - Revokes current access token
-        - Invalidates refresh token
-        - Removes device from active devices list
-        - Optional: logout from all devices
+        Revokes the current access and refresh tokens. Optionally logs out all active sessions.
       operationId: logoutUser
       security:
         - bearerAuth: []
       requestBody:
+        required: false
         content:
           application/json:
             schema:
@@ -356,52 +579,91 @@ paths:
                 logoutAllDevices:
                   type: boolean
                   default: false
-                  description: If true, logs out from all active sessions
+                  description: If true, revokes all sessions across all devices
             examples:
-              singleDevice:
+              currentDeviceOnly:
+                summary: Logout current device
                 value:
                   logoutAllDevices: false
               allDevices:
+                summary: Logout all devices
                 value:
                   logoutAllDevices: true
       responses:
-        '200':
-          description: Successfully logged out
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SuccessResponse'
+        '204':
+          description: Successfully logged out — no content returned
         '401':
-          description: Unauthorized
+          description: Bearer token is missing or already invalid
           content:
+            application/problem+json:
+              schema:
                 $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                missingToken:
+                  summary: No token provided
+                  value:
+                    type: "https://api.edulearn.com/errors/unauthorized"
+                    title: "Unauthorized"
+                    status: 401
+                    detail: "A valid Bearer token is required."
+                    instance: "/auth/logout"
+                    timestamp: "2024-03-20T17:00:00Z"
+                    requestId: "req_efg567hij890"
+                alreadyExpired:
+                  summary: Token already expired
+                  value:
+                    type: "https://api.edulearn.com/errors/token-expired"
+                    title: "Unauthorized"
+                    status: 401
+                    detail: "Your access token has expired. Please log in again."
+                    instance: "/auth/logout"
+                    timestamp: "2024-03-20T17:00:00Z"
+                    requestId: "req_efg567hij890"
+        '500':
+          $ref: '#/components/responses/ServerError'
 
+  # =========================================================================
+  # USERS
+  # =========================================================================
   /users/profile:
     get:
-      tags:
-        - Users
-      summary: Get user profile
-      description: Retrieves the authenticated user's complete profile information including preferences and statistics
+      tags: [Users]
+      summary: Get authenticated user's profile
       operationId: getUserProfile
       security:
         - bearerAuth: []
+      parameters:
+        - name: If-None-Match
+          in: header
+          schema: { type: string }
+          description: ETag from a prior response — returns 304 if profile unchanged
       responses:
         '200':
-          description: User profile retrieved successfully
+          description: Profile retrieved successfully
+          headers:
+            ETag:
+              schema: { type: string }
+              description: Opaque entity tag for cache validation
+            Cache-Control:
+              schema: { type: string }
+              description: "e.g. private, max-age=300"
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserProfile'
               examples:
                 fullProfile:
-                  summary: Complete User Profile
+                  summary: Complete profile with stats
                   value:
                     userId: "usr_12345abcde"
-                    phoneNumber: "+1234567890"
+                    phoneNumber: "+12125550101"
+                    phoneVerified: true
                     email: "john.doe@example.com"
+                    emailVerified: true
                     firstName: "John"
                     lastName: "Doe"
                     educationLevel: "college"
+                    examType: "TOEFL"
                     createdAt: "2024-01-15T10:30:00Z"
                     lastLogin: "2024-03-20T14:25:00Z"
                     preferences:
@@ -419,24 +681,22 @@ paths:
                       averageScore: 78.5
                       currentStreak: 7
                       longestStreak: 15
+                      totalPoints: 1250
+                      level: 5
+        '304':
+          description: Profile not modified — client cache is still valid
         '401':
-          description: Unauthorized
-          content:
-                $ref: '#/components/schemas/ProblemDetail'
-        '404':
-          description: User not found (should not happen for authenticated user)
-          content:
-                $ref: '#/components/schemas/ProblemDetail'
+          $ref: '#/components/responses/UnauthorizedError'
+        '500':
+          $ref: '#/components/responses/ServerError'
       x-cache-ttl: 300
 
-    put:
-      tags:
-        - Users
-      summary: Update user profile
+    patch:
+      tags: [Users]
+      summary: Partially update authenticated user's profile
       description: |
-        Updates the authenticated user's profile information.
-        
-        **Note:** Email updates require reverification. Phone number changes require SMS verification.
+        Applies a partial update. Only the fields present in the request body are changed.
+        Email changes trigger a re-verification flow.
       operationId: updateUserProfile
       security:
         - bearerAuth: []
@@ -447,47 +707,146 @@ paths:
             schema:
               $ref: '#/components/schemas/UserProfileUpdate'
             examples:
-              basicUpdate:
-                summary: Basic Profile Update
+              nameOnly:
+                summary: Update name only
                 value:
                   firstName: "Johnathan"
                   lastName: "Smith"
-                  educationLevel: "graduate"
-              preferencesUpdate:
-                summary: Update Preferences Only
+              preferencesOnly:
+                summary: Update preferences only
                 value:
                   preferences:
                     language: "es"
                     notifications: false
-                    offlineDownloads: true
-                    studyReminders: true
                     dailyGoalMinutes: 120
+              emailChange:
+                summary: Trigger email re-verification
+                value:
+                  email: "new.email@example.com"
       responses:
         '200':
-          description: Profile updated successfully
+          description: Profile updated — returns the full updated profile
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserProfile'
+              examples:
+                updated:
+                  summary: Profile after update
+                  value:
+                    userId: "usr_12345abcde"
+                    phoneNumber: "+12125550101"
+                    phoneVerified: true
+                    email: "john.doe@example.com"
+                    emailVerified: true
+                    firstName: "Johnathan"
+                    lastName: "Smith"
+                    educationLevel: "graduate"
+                    examType: "GRE"
+                    createdAt: "2024-01-15T10:30:00Z"
+                    lastLogin: "2024-03-20T14:25:00Z"
+                    preferences:
+                      language: "en"
+                      notifications: true
+                      offlineDownloads: true
+                      studyReminders: true
+                      dailyGoalMinutes: 60
+                    stats:
+                      coursesEnrolled: 5
+                      coursesCompleted: 2
+                      totalStudyTime: 3240
+                      resourcesAccessed: 87
+                      quizzesTaken: 23
+                      averageScore: 78.5
+                      currentStreak: 7
+                      longestStreak: 15
+                      totalPoints: 1250
+                      level: 5
         '400':
-          description: Validation error
+          description: Validation failed on one or more fields
           content:
+            application/problem+json:
+              schema:
                 $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                emptyBody:
+                  summary: Empty patch body
+                  value:
+                    type: "https://api.edulearn.com/errors/validation-error"
+                    title: "Validation Error"
+                    status: 400
+                    detail: "At least one field must be provided for an update."
+                    instance: "/users/profile"
+                    timestamp: "2024-03-20T15:40:00Z"
+                    requestId: "req_fgh678ijk901"
+                    errors:
+                      - field: "(body)"
+                        message: "Request body must contain at least one updatable field."
+                        code: "EMPTY_PATCH_BODY"
+                invalidEmail:
+                  summary: Invalid email format
+                  value:
+                    type: "https://api.edulearn.com/errors/validation-error"
+                    title: "Validation Error"
+                    status: 400
+                    detail: "One or more fields failed validation."
+                    instance: "/users/profile"
+                    timestamp: "2024-03-20T15:40:00Z"
+                    requestId: "req_fgh678ijk901"
+                    errors:
+                      - field: "email"
+                        message: "Must be a valid email address."
+                        code: "INVALID_EMAIL"
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
         '409':
-          description: Email already exists (if updating email)
+          description: Email already in use by another account
           content:
+            application/problem+json:
+              schema:
                 $ref: '#/components/schemas/ProblemDetail'
-      x-validate-email-change: true
+              examples:
+                emailConflict:
+                  summary: Email taken
+                  value:
+                    type: "https://api.edulearn.com/errors/conflict"
+                    title: "Conflict"
+                    status: 409
+                    detail: "The email address provided is already associated with another account."
+                    instance: "/users/profile"
+                    timestamp: "2024-03-20T15:40:00Z"
+                    requestId: "req_fgh678ijk901"
+                    errors:
+                      - field: "email"
+                        message: "This email is already in use."
+                        code: "EMAIL_ALREADY_REGISTERED"
+        '422':
+          description: Semantic validation error
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                invalidLevel:
+                  summary: Education level incompatible with exam type
+                  value:
+                    type: "https://api.edulearn.com/errors/unprocessable-entity"
+                    title: "Unprocessable Entity"
+                    status: 422
+                    detail: "The selected exam type is not available for the chosen education level."
+                    instance: "/users/profile"
+                    timestamp: "2024-03-20T15:40:00Z"
+                    requestId: "req_fgh678ijk901"
+        '500':
+          $ref: '#/components/responses/ServerError'
 
+  # =========================================================================
+  # PROGRESS
+  # =========================================================================
   /users/progress:
     get:
-      tags:
-        - Progress
-      summary: Get user progress summary
-      description: |
-        Retrieves overall learning progress with optional filtering.
-        
-        **Time-based filtering:** When `fromDate` and `toDate` are provided, returns aggregated data for that period.
+      tags: [Progress]
+      summary: Get authenticated user's learning progress
       operationId: getUserProgress
       security:
         - bearerAuth: []
@@ -497,29 +856,29 @@ paths:
           schema:
             type: string
             pattern: '^crs_[a-zA-Z0-9]+$'
-          description: Filter progress by specific course
+          description: Scope progress to a single course
           example: "crs_english_101"
         - name: fromDate
           in: query
           schema:
             type: string
             format: date-time
-          description: Start date for progress data (ISO 8601)
+          description: Start of the time window (ISO 8601)
           example: "2024-01-01T00:00:00Z"
         - name: toDate
           in: query
           schema:
             type: string
             format: date-time
-          description: End date for progress data (ISO 8601)
-          example: "2024-03-01T00:00:00Z"
+          description: End of the time window (ISO 8601)
+          example: "2024-03-31T23:59:59Z"
         - name: granularity
           in: query
           schema:
             type: string
             enum: [daily, weekly, monthly]
             default: weekly
-          description: Aggregation granularity for time-series data
+          description: Time-series aggregation granularity
       responses:
         '200':
           description: Progress data retrieved successfully
@@ -529,7 +888,7 @@ paths:
                 $ref: '#/components/schemas/UserProgressSummary'
               examples:
                 overall:
-                  summary: Overall Progress
+                  summary: Overall progress (no filters)
                   value:
                     overall:
                       coursesEnrolled: 5
@@ -546,28 +905,88 @@ paths:
                         enrollmentDate: "2024-01-15T10:30:00Z"
                         completionPercentage: 65
                         timeSpent: 840
+                        quizScores: [85, 92, 78, 88]
+                    recentActivity:
+                      - date: "2024-03-19T10:30:00Z"
+                        activityType: "quiz"
+                        resourceTitle: "Grammar Quiz: Present Perfect"
+                        score: 85
+                        timeSpent: 15
+                      - date: "2024-03-18T09:00:00Z"
+                        activityType: "video"
+                        resourceTitle: "Introduction to Present Perfect"
+                        score: null
+                        timeSpent: 12
+                    timeSeries:
+                      data:
+                        - period: "2024-W10"
+                          studyTime: 240
+                          quizzesCompleted: 3
+                          averageScore: 82.0
+                          resourcesAccessed: 12
+                        - period: "2024-W11"
+                          studyTime: 180
+                          quizzesCompleted: 2
+                          averageScore: 75.5
+                          resourcesAccessed: 8
+                singleCourse:
+                  summary: Progress filtered to one course
+                  value:
+                    overall:
+                      coursesEnrolled: 1
+                      coursesCompleted: 0
+                      completionRate: 0.65
+                      totalStudyTime: 840
+                      averageQuizScore: 85.0
+                      streak: 7
+                      totalPoints: 450
+                      level: 3
+                    byCourse:
+                      - courseId: "crs_english_101"
+                        courseTitle: "English Grammar Mastery"
+                        enrollmentDate: "2024-01-15T10:30:00Z"
+                        completionPercentage: 65
+                        timeSpent: 840
                         quizScores: [85, 92, 78]
                     recentActivity: []
+                    timeSeries:
+                      data: []
         '400':
-          description: Invalid parameters
+          description: Invalid query parameters
           content:
+            application/problem+json:
+              schema:
                 $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                invalidDate:
+                  summary: fromDate after toDate
+                  value:
+                    type: "https://api.edulearn.com/errors/validation-error"
+                    title: "Validation Error"
+                    status: 400
+                    detail: "fromDate must be before toDate."
+                    instance: "/users/progress"
+                    timestamp: "2024-03-20T15:45:00Z"
+                    requestId: "req_ghi789jkl012"
+                    errors:
+                      - field: "fromDate"
+                        message: "fromDate must be earlier than toDate."
+                        code: "INVALID_DATE_RANGE"
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '500':
+          $ref: '#/components/responses/ServerError'
       x-rate-limit:
         limit: 100
         period: 1 minute
 
+  # =========================================================================
+  # RESOURCES
+  # =========================================================================
   /resources:
     get:
-      tags:
-        - Resources
-      summary: List resources with advanced filtering
-      description: |
-        Retrieves a paginated list of educational resources with comprehensive filtering.
-        
-        **Search Syntax:**
-        - `"exact phrase"` - exact match
-        - `+required -excluded` - boolean operators
-        - `subject:math` - field-specific search
+      tags: [Resources]
+      summary: List resources with filtering and pagination
       operationId: listResources
       security:
         - bearerAuth: []
@@ -579,129 +998,124 @@ paths:
           schema:
             type: string
             enum: [high_school, college, graduate, professional]
-          description: Filter by education level
         - name: examType
           in: query
           schema:
             type: string
             enum: [TOEFL, IGCSE, SAT, ACT, GRE, GMAT, IELTS, CUSTOM]
-          description: Filter by exam type
         - name: courseId
           in: query
           schema:
             type: string
             pattern: '^crs_[a-zA-Z0-9]+$'
-          description: Filter by specific course
         - name: resourceType
           in: query
           schema:
             type: string
             enum: [video, pdf, quiz, exercise, interactive, audio]
-          description: Filter by resource type
         - name: subject
           in: query
           schema:
             type: string
-          description: Filter by subject (e.g., mathematics, physics)
+            maxLength: 100
         - name: search
           in: query
           schema:
             type: string
             maxLength: 200
-          description: Search by keywords (supports advanced syntax)
         - name: tags
           in: query
           schema:
             type: array
-            items:
-              type: string
+            items: { type: string }
           style: form
           explode: false
-          description: Filter by tags (comma-separated)
         - name: difficulty
           in: query
           schema:
             type: string
             enum: [beginner, intermediate, advanced, expert]
-          description: Filter by difficulty level
         - name: accessType
           in: query
           schema:
             type: string
             enum: [free, premium, enrolled_only]
-          description: Filter by access requirements
         - name: sortBy
           in: query
           schema:
             type: string
             enum: [title, createdAt, popularity, rating, relevance]
             default: createdAt
-          description: Sort field
         - name: sortOrder
           in: query
           schema:
             type: string
             enum: [asc, desc]
             default: desc
-          description: Sort order
         - name: includeBookmarked
           in: query
           schema:
             type: boolean
             default: false
-          description: Include user's bookmarked status in response
+        - name: If-None-Match
+          in: header
+          schema: { type: string }
       responses:
         '200':
-          description: Resources retrieved successfully
+          description: Resources listed successfully
           headers:
             X-Total-Count:
-              schema:
-                type: integer
-              description: Total number of resources matching filters
+              schema: { type: integer }
+              description: Total resources matching the filters
             X-Page-Count:
-              schema:
-                type: integer
+              schema: { type: integer }
               description: Total number of pages
-            X-Rate-Limit-Remaining:
-              schema:
-                type: integer
-              description: Rate limit remaining for this endpoint
+            X-RateLimit-Remaining:
+              schema: { type: integer }
+            X-RateLimit-Limit:
+              schema: { type: integer }
+            X-RateLimit-Reset:
+              schema: { type: integer }
+            ETag:
+              schema: { type: string }
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    example: true
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Resource'
-                  pagination:
-                    $ref: '#/components/schemas/Pagination'
-                  filters:
-                    type: object
-                    description: Applied filters
-                  _links:
-                    type: object
-                    properties:
-                      self:
-                        type: string
-                      next:
-                        type: string
-                      prev:
-                        type: string
-                      first:
-                        type: string
-                      last:
-                        type: string
+                $ref: '#/components/schemas/ResourceListResponse'
               examples:
-                filteredResults:
-                  summary: Filtered Resources
+                withResults:
+                  summary: Page of filtered results
                   value:
                     success: true
-                    data: []
+                    data:
+                      - id: "res_grammar_123"
+                        title: "English Grammar Mastery: Present Perfect"
+                        description: "Comprehensive guide to present perfect tense with exercises."
+                        type: "video"
+                        educationLevel: "college"
+                        examType: "TOEFL"
+                        subject: "English Grammar"
+                        courseId: "crs_english_101"
+                        tags: ["grammar", "present-perfect", "intermediate"]
+                        thumbnail: "https://cdn.edulearn.com/thumbnails/grammar-123.jpg"
+                        fileSize: 157286400
+                        duration: 15
+                        author: "Dr. Sarah Johnson"
+                        version: "2.1.0"
+                        createdAt: "2024-01-15T10:30:00Z"
+                        updatedAt: "2024-02-20T14:25:00Z"
+                        popularity: 15420
+                        rating: 4.7
+                        ratingCount: 325
+                        isBookmarked: false
+                        isDownloaded: false
+                        accessType: "premium"
+                        difficulty: "intermediate"
+                        language: "en"
+                        _links:
+                          self: "https://api.edulearn.com/v1/resources/res_grammar_123"
+                          download: "https://api.edulearn.com/v1/resources/res_grammar_123/download"
+                          bookmark: "https://api.edulearn.com/v1/resources/res_grammar_123/bookmark"
                     pagination:
                       page: 1
                       limit: 20
@@ -709,31 +1123,67 @@ paths:
                       totalItems: 97
                       hasNext: true
                       hasPrev: false
+                    filters:
+                      educationLevel: "college"
+                      examType: "TOEFL"
                     _links:
-                      self: "/v1/resources?page=1&limit=20"
-                      next: "/v1/resources?page=2&limit=20"
-                      last: "/v1/resources?page=5&limit=20"
+                      self: "/v1/resources?page=1&limit=20&educationLevel=college"
+                      next: "/v1/resources?page=2&limit=20&educationLevel=college"
+                      first: "/v1/resources?page=1&limit=20&educationLevel=college"
+                      last: "/v1/resources?page=5&limit=20&educationLevel=college"
+                emptyResults:
+                  summary: No resources match the filters
+                  value:
+                    success: true
+                    data: []
+                    pagination:
+                      page: 1
+                      limit: 20
+                      totalPages: 0
+                      totalItems: 0
+                      hasNext: false
+                      hasPrev: false
+                    filters:
+                      examType: "IGCSE"
+                      subject: "astrophysics"
+                    _links:
+                      self: "/v1/resources?page=1&limit=20&examType=IGCSE&subject=astrophysics"
+        '304':
+          description: Resources not modified — client cache is still valid
         '400':
-          description: Invalid filter parameters
+          description: One or more filter parameters are invalid
           content:
+            application/problem+json:
+              schema:
                 $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                invalidEnum:
+                  summary: Unknown difficulty value
+                  value:
+                    type: "https://api.edulearn.com/errors/validation-error"
+                    title: "Validation Error"
+                    status: 400
+                    detail: "One or more query parameters are invalid."
+                    instance: "/resources"
+                    timestamp: "2024-03-20T15:50:00Z"
+                    requestId: "req_hij890klm123"
+                    errors:
+                      - field: "difficulty"
+                        message: "Must be one of: beginner, intermediate, advanced, expert."
+                        code: "INVALID_ENUM_VALUE"
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '500':
+          $ref: '#/components/responses/ServerError'
       x-cache-ttl: 60
       x-rate-limit:
         limit: 200
         period: 1 minute
 
+  /resources/contributions:
     post:
-      tags:
-        - Resources
-      summary: Contribute resource
-      description: |
-        Allows users to contribute new resources for admin review.
-        
-        **Contribution Process:**
-        1. Submit resource with metadata
-        2. Resource enters "pending_review" status
-        3. Admin reviews within 48 hours
-        4. Contributor notified of decision
+      tags: [Resources]
+      summary: Submit a resource contribution for review
       operationId: contributeResource
       security:
         - bearerAuth: []
@@ -746,46 +1196,458 @@ paths:
             encoding:
               file:
                 contentType: application/pdf, video/mp4, audio/mpeg
-                maxItems: 1
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ResourceContribution'
       responses:
         '202':
-          description: Resource contribution submitted for review
+          description: Contribution accepted — pending admin review
           headers:
             Location:
-              schema:
-                type: string
-              description: URL to check contribution status
+              schema: { type: string, format: uri }
+              description: URL to poll contribution review status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResourceContributionResponse'
-        '413':
-          description: File too large (max 100MB)
+              examples:
+                accepted:
+                  summary: Submission accepted
+                  value:
+                    success: true
+                    message: "Your resource has been submitted for review."
+                    data:
+                      contributionId: "cont_abc123def"
+                      status: "pending"
+                      estimatedReviewTime: "48 hours"
+                      trackingUrl: "https://api.edulearn.com/v1/resources/contributions/cont_abc123def"
+        '400':
+          description: Validation error in contribution metadata
           content:
+            application/problem+json:
+              schema:
                 $ref: '#/components/schemas/ProblemDetail'
-      x-max-file-size: 104857600  # 100MB
+              examples:
+                missingTitle:
+                  summary: Title not provided
+                  value:
+                    type: "https://api.edulearn.com/errors/validation-error"
+                    title: "Validation Error"
+                    status: 400
+                    detail: "One or more fields failed validation."
+                    instance: "/resources/contributions"
+                    timestamp: "2024-03-20T15:55:00Z"
+                    requestId: "req_ijk901lmn234"
+                    errors:
+                      - field: "title"
+                        message: "Title is required."
+                        code: "REQUIRED_FIELD_MISSING"
+                noFileOrUrl:
+                  summary: Neither file nor external URL provided
+                  value:
+                    type: "https://api.edulearn.com/errors/validation-error"
+                    title: "Validation Error"
+                    status: 400
+                    detail: "You must provide either a file upload or an externalUrl."
+                    instance: "/resources/contributions"
+                    timestamp: "2024-03-20T15:55:00Z"
+                    requestId: "req_ijk901lmn234"
+                    errors:
+                      - field: "file"
+                        message: "Either 'file' or 'externalUrl' must be provided."
+                        code: "FILE_OR_URL_REQUIRED"
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '413':
+          description: Uploaded file exceeds the 100 MB size limit
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                tooLarge:
+                  summary: File too large
+                  value:
+                    type: "https://api.edulearn.com/errors/payload-too-large"
+                    title: "Payload Too Large"
+                    status: 413
+                    detail: "The uploaded file exceeds the maximum allowed size of 100 MB."
+                    instance: "/resources/contributions"
+                    timestamp: "2024-03-20T15:55:00Z"
+                    requestId: "req_ijk901lmn234"
+        '500':
+          $ref: '#/components/responses/ServerError'
+      x-max-file-size: 104857600
 
+  /resources/{resourceId}:
+    get:
+      tags: [Resources]
+      summary: Get detailed resource information
+      operationId: getResource
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Resource detail retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceDetail'
+              examples:
+                videoResource:
+                  summary: Video resource with full detail
+                  value:
+                    id: "res_grammar_123"
+                    title: "English Grammar Mastery: Present Perfect"
+                    description: "Comprehensive guide to present perfect tense with exercises."
+                    type: "video"
+                    educationLevel: "college"
+                    examType: "TOEFL"
+                    subject: "English Grammar"
+                    courseId: "crs_english_101"
+                    tags: ["grammar", "present-perfect", "intermediate"]
+                    thumbnail: "https://cdn.edulearn.com/thumbnails/grammar-123.jpg"
+                    fileSize: 157286400
+                    duration: 15
+                    author: "Dr. Sarah Johnson"
+                    version: "2.1.0"
+                    createdAt: "2024-01-15T10:30:00Z"
+                    updatedAt: "2024-02-20T14:25:00Z"
+                    popularity: 15420
+                    rating: 4.7
+                    ratingCount: 325
+                    isBookmarked: true
+                    isDownloaded: false
+                    accessType: "premium"
+                    difficulty: "intermediate"
+                    language: "en"
+                    _links:
+                      self: "https://api.edulearn.com/v1/resources/res_grammar_123"
+                      download: "https://api.edulearn.com/v1/resources/res_grammar_123/download"
+                      bookmark: "https://api.edulearn.com/v1/resources/res_grammar_123/bookmark"
+                    content:
+                      - id: "sec_001"
+                        title: "Introduction"
+                        type: "section"
+                        url: "https://cdn.edulearn.com/resources/res_grammar_123/intro.mp4"
+                        order: 1
+                      - id: "sec_002"
+                        title: "Formation Rules"
+                        type: "section"
+                        url: "https://cdn.edulearn.com/resources/res_grammar_123/formation.mp4"
+                        order: 2
+                    prerequisites:
+                      - "res_basic_grammar_101"
+                      - "res_parts_of_speech"
+                    relatedResources: []
+                    reviews:
+                      - id: "rev_abc123"
+                        userId: "usr_99999zzzzz"
+                        displayName: "LearnerJane"
+                        rating: 5
+                        comment: "Excellent explanation with clear examples!"
+                        createdAt: "2024-02-10T09:00:00Z"
+                        updatedAt: "2024-02-10T09:00:00Z"
+                    metadata:
+                      publisher: "EduLearn Content Team"
+                      publicationYear: 2024
+                      edition: "3rd"
+                    downloadFormats:
+                      - format: "mp4"
+                        size: 157286400
+                        url: "https://cdn.edulearn.com/dl/res_grammar_123.mp4"
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          description: Access denied — this resource requires a premium subscription
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                premiumRequired:
+                  summary: Premium subscription required
+                  value:
+                    type: "https://api.edulearn.com/errors/forbidden"
+                    title: "Forbidden"
+                    status: 403
+                    detail: "This resource is only available to premium subscribers. Upgrade your plan to access it."
+                    instance: "/resources/res_grammar_123"
+                    timestamp: "2024-03-20T16:00:00Z"
+                    requestId: "req_jkl012mno345"
+        '404':
+          description: Resource not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                notFound:
+                  summary: Resource ID does not exist
+                  value:
+                    type: "https://api.edulearn.com/errors/not-found"
+                    title: "Not Found"
+                    status: 404
+                    detail: "No resource was found with the ID 'res_grammar_999'."
+                    instance: "/resources/res_grammar_999"
+                    timestamp: "2024-03-20T16:00:00Z"
+                    requestId: "req_jkl012mno345"
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+    delete:
+      tags: [Resources, Admin]
+      summary: Delete a resource (admin only)
+      operationId: deleteResource
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '204':
+          description: Resource permanently deleted — no content returned
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          description: Caller does not have the admin role
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                notAdmin:
+                  summary: Non-admin attempting deletion
+                  value:
+                    type: "https://api.edulearn.com/errors/forbidden"
+                    title: "Forbidden"
+                    status: 403
+                    detail: "You do not have permission to delete resources. Admin role required."
+                    instance: "/resources/res_grammar_123"
+                    timestamp: "2024-03-20T16:05:00Z"
+                    requestId: "req_klm123nop456"
+        '404':
+          description: Resource not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                notFound:
+                  summary: Resource already deleted or never existed
+                  value:
+                    type: "https://api.edulearn.com/errors/not-found"
+                    title: "Not Found"
+                    status: 404
+                    detail: "No resource was found with the ID 'res_grammar_999'."
+                    instance: "/resources/res_grammar_999"
+                    timestamp: "2024-03-20T16:05:00Z"
+                    requestId: "req_klm123nop456"
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  # =========================================================================
+  # COURSES
+  # =========================================================================
+  /courses/{courseId}:
+    get:
+      tags: [Courses]
+      summary: Get course details
+      operationId: getCourse
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+      responses:
+        '200':
+          description: Course details retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Course'
+              examples:
+                enrolledCourse:
+                  summary: Course the user is enrolled in
+                  value:
+                    id: "crs_english_101"
+                    title: "English Grammar Mastery"
+                    description: "Complete English grammar course for TOEFL exam preparation."
+                    educationLevel: "college"
+                    examType: "TOEFL"
+                    category: "Language Learning"
+                    thumbnail: "https://cdn.edulearn.com/courses/crs_english_101.jpg"
+                    instructor: "Dr. Sarah Johnson"
+                    price: 49.99
+                    currency: "USD"
+                    isEnrolled: true
+                    progress: 65
+                    rating: 4.8
+                    ratingCount: 1250
+                    enrolledCount: 5432
+                    duration: 720
+                    modules: 12
+                    resources: 85
+                    quizzes: 24
+                    tags: ["grammar", "writing", "exam-prep"]
+                    certificateAvailable: true
+                    prerequisites: ["Basic English understanding"]
+                    learningObjectives:
+                      - "Master all English tenses"
+                      - "Improve academic writing skills"
+                    createdAt: "2023-09-01T00:00:00Z"
+                    updatedAt: "2024-02-15T12:00:00Z"
+                freeCourse:
+                  summary: Free course — not yet enrolled
+                  value:
+                    id: "crs_intro_math_001"
+                    title: "Introduction to Algebra"
+                    description: "Foundational algebra skills for high school students."
+                    educationLevel: "high_school"
+                    examType: "SAT"
+                    category: "Mathematics"
+                    thumbnail: "https://cdn.edulearn.com/courses/crs_intro_math_001.jpg"
+                    instructor: "Prof. Alan Watts"
+                    price: 0.00
+                    currency: "USD"
+                    isEnrolled: false
+                    progress: 0
+                    rating: 4.5
+                    ratingCount: 340
+                    enrolledCount: 2100
+                    duration: 360
+                    modules: 6
+                    resources: 42
+                    quizzes: 12
+                    tags: ["algebra", "foundations", "sat-prep"]
+                    certificateAvailable: false
+                    prerequisites: []
+                    learningObjectives:
+                      - "Solve linear and quadratic equations"
+                      - "Understand functions and graphs"
+                    createdAt: "2023-06-01T00:00:00Z"
+                    updatedAt: "2024-01-10T09:00:00Z"
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          description: Course not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                notFound:
+                  summary: Course ID does not exist
+                  value:
+                    type: "https://api.edulearn.com/errors/not-found"
+                    title: "Not Found"
+                    status: 404
+                    detail: "No course was found with the ID 'crs_unknown_999'."
+                    instance: "/courses/crs_unknown_999"
+                    timestamp: "2024-03-20T16:10:00Z"
+                    requestId: "req_lmn234opq567"
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /courses/{courseId}/modules:
+    get:
+      tags: [Courses]
+      summary: Get all modules and lessons for a course
+      operationId: getCourseModules
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CourseId'
+      responses:
+        '200':
+          description: Modules retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseModulesResponse'
+              examples:
+                fullCourse:
+                  summary: Course with two modules
+                  value:
+                    success: true
+                    data:
+                      - id: "mod_001"
+                        title: "Introduction to Tenses"
+                        order: 1
+                        description: "A foundational overview of English verb tenses."
+                        lessons:
+                          - id: "les_001"
+                            title: "What is a Tense?"
+                            order: 1
+                            type: "video"
+                            duration: 8
+                            resourceId: "res_tense_intro_001"
+                            isCompleted: true
+                          - id: "les_002"
+                            title: "Simple Present Quiz"
+                            order: 2
+                            type: "quiz"
+                            duration: 10
+                            resourceId: "res_quiz_simple_present"
+                            isCompleted: false
+                      - id: "mod_002"
+                        title: "Present Perfect in Depth"
+                        order: 2
+                        description: "Detailed coverage of present perfect usage."
+                        lessons:
+                          - id: "les_003"
+                            title: "Formation and Usage"
+                            order: 1
+                            type: "video"
+                            duration: 15
+                            resourceId: "res_grammar_123"
+                            isCompleted: false
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          description: User is not enrolled in this course
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                notEnrolled:
+                  summary: Enrollment required
+                  value:
+                    type: "https://api.edulearn.com/errors/forbidden"
+                    title: "Forbidden"
+                    status: 403
+                    detail: "You must be enrolled in this course to view its modules."
+                    instance: "/courses/crs_english_101/modules"
+                    timestamp: "2024-03-20T16:15:00Z"
+                    requestId: "req_mno345pqr678"
+        '404':
+          description: Course not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                notFound:
+                  summary: Course does not exist
+                  value:
+                    type: "https://api.edulearn.com/errors/not-found"
+                    title: "Not Found"
+                    status: 404
+                    detail: "No course was found with the ID 'crs_unknown_999'."
+                    instance: "/courses/crs_unknown_999/modules"
+                    timestamp: "2024-03-20T16:15:00Z"
+                    requestId: "req_mno345pqr678"
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  # =========================================================================
+  # AI ASSISTANCE
+  # =========================================================================
   /ai/query:
     post:
-      tags:
-        - AI Assistance
-      summary: Submit AI query
+      tags: [AI Assistance]
+      summary: Submit a natural-language query to the AI tutor
       description: |
-        Submit a natural language query to the AI assistant about course materials.
-        
-        **AI Capabilities:**
-        - Context-aware answers based on specific course content
-        - Multi-language support (English, Spanish, French, Chinese)
-        - Code explanations for programming courses
-        - Math problem solving with step-by-step solutions
-        - PDF content extraction and analysis
-        
-        **Usage Limits:**
-        - Free tier: 50 queries/day
-        - Premium tier: Unlimited
+        Sends a question to the AI assistant scoped to course content.
+        **Usage Limits:** Free tier: 50 queries/day · Premium: Unlimited.
       operationId: submitAIQuery
       security:
         - bearerAuth: []
@@ -796,21 +1658,21 @@ paths:
             schema:
               $ref: '#/components/schemas/AIQueryRequest'
             examples:
-              conceptQuestion:
-                summary: Concept Explanation
+              grammarQuestion:
+                summary: Grammar concept question
                 value:
-                  query: "Can you explain the difference between present perfect and past simple tense with examples?"
+                  query: "Explain the difference between present perfect and past simple."
                   context:
                     courseId: "crs_english_101"
                     resourceId: "res_grammar_123"
                     pageNumber: 45
                   language: "en"
-                  responseFormat: "text"
+                  responseFormat: "markdown"
                   includeSources: true
               mathProblem:
-                summary: Math Problem Solving
+                summary: Math problem with step-by-step
                 value:
-                  query: "Solve for x: 3x^2 + 5x - 2 = 0"
+                  query: "Solve for x: 3x² + 5x − 2 = 0"
                   context:
                     courseId: "crs_math_201"
                   language: "en"
@@ -818,108 +1680,284 @@ paths:
                   stepByStep: true
       responses:
         '200':
-          description: AI response generated
+          description: AI response generated successfully
           headers:
             X-Query-Remaining:
-              schema:
-                type: integer
+              schema: { type: integer }
               description: Remaining AI queries for today
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AIQueryResponse'
               examples:
-                conceptResponse:
+                grammarAnswer:
+                  summary: Concept explanation response
                   value:
                     success: true
                     data:
-                      answer: "The present perfect tense connects past actions to the present, while the past simple describes completed actions at a specific time in the past..."
+                      answer: |
+                        ## Present Perfect vs. Past Simple
+
+                        **Past Simple** describes a completed action at a *specific* point in the past:
+                        > "I *visited* Paris in 2019."
+
+                        **Present Perfect** connects a past action to the *present moment*:
+                        > "I *have visited* Paris." *(implies relevance to now)*
+
+                        Use **past simple** when the time is known and stated.
+                        Use **present perfect** for experiences, recent events, or unfinished time periods.
                       sources:
                         - resourceId: "res_grammar_123"
-                          title: "English Grammar Guide"
+                          title: "English Grammar Mastery: Present Perfect"
                           pageNumber: 45
-                          excerpt: "Present perfect is used for experiences and changes..."
+                          excerpt: "The present perfect links past events to present relevance..."
+                          relevance: 0.97
                       confidence: 0.95
                       suggestions:
-                        - "Practice with these exercises"
-                        - "Watch the video tutorial on verb tenses"
+                        - "Complete Exercise Set 5.2 on page 48."
+                        - "Watch the accompanying video tutorial."
                       relatedQuestions:
-                        - "When do we use present perfect continuous?"
-                        - "What are irregular verbs in past simple?"
-                    processingTime: 1250
+                        - "When do we use the present perfect continuous?"
+                        - "What irregular verbs are most common in past simple?"
+                      metadata:
+                        model: "claude-3-5-sonnet"
+                        tokensUsed: 512
+                    processingTime: 1340
                     queryId: "aiq_abc123def"
+                    remainingQueries: 41
+                mathAnswer:
+                  summary: Step-by-step math solution
+                  value:
+                    success: true
+                    data:
+                      answer: |
+                        ## Solving 3x² + 5x − 2 = 0
+
+                        **Step 1 — Identify coefficients:** a = 3, b = 5, c = −2
+
+                        **Step 2 — Apply the quadratic formula:**
+                        x = (−b ± √(b²−4ac)) / 2a
+
+                        **Step 3 — Substitute:**
+                        x = (−5 ± √(25 + 24)) / 6 = (−5 ± 7) / 6
+
+                        **Step 4 — Two solutions:**
+                        - x = (−5 + 7) / 6 = **1/3**
+                        - x = (−5 − 7) / 6 = **−2**
+                      sources: []
+                      confidence: 0.99
+                      suggestions:
+                        - "Practise more quadratic equations in Chapter 4."
+                      relatedQuestions:
+                        - "How do I factor a quadratic expression?"
+                      metadata:
+                        model: "claude-3-5-sonnet"
+                        tokensUsed: 280
+                    processingTime: 980
+                    queryId: "aiq_xyz789ghi"
+                    remainingQueries: 40
+        '400':
+          description: Query request is invalid (missing field, too short, etc.)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                queryTooShort:
+                  summary: Query below minimum length
+                  value:
+                    type: "https://api.edulearn.com/errors/validation-error"
+                    title: "Validation Error"
+                    status: 400
+                    detail: "One or more fields failed validation."
+                    instance: "/ai/query"
+                    timestamp: "2024-03-20T16:20:00Z"
+                    requestId: "req_nop456qrs789"
+                    errors:
+                      - field: "query"
+                        message: "Query must be at least 3 characters long."
+                        code: "QUERY_TOO_SHORT"
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
         '429':
-          description: Daily query limit exceeded
+          description: Daily AI query limit reached
           headers:
             X-RateLimit-Reset:
-              schema:
-                type: integer
-              description: Seconds until limit resets
+              schema: { type: integer }
+              description: Unix timestamp when the daily limit resets
+            Retry-After:
+              schema: { type: integer }
+              description: Seconds until the limit resets
           content:
+            application/problem+json:
+              schema:
                 $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                dailyLimitReached:
+                  summary: Free tier daily limit exhausted
+                  value:
+                    type: "https://api.edulearn.com/errors/query-limit-exceeded"
+                    title: "Daily Query Limit Exceeded"
+                    status: 429
+                    detail: "You have used all 50 AI queries for today. Upgrade to Premium for unlimited queries, or try again after midnight UTC."
+                    instance: "/ai/query"
+                    timestamp: "2024-03-20T16:20:00Z"
+                    requestId: "req_nop456qrs789"
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          description: AI backend is temporarily unavailable
+          headers:
+            Retry-After:
+              schema: { type: integer }
+              description: Seconds to wait before retrying
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                aiDown:
+                  summary: AI service unreachable
+                  value:
+                    type: "https://api.edulearn.com/errors/service-unavailable"
+                    title: "Service Unavailable"
+                    status: 503
+                    detail: "The AI assistance service is temporarily unavailable. Please try again in a few minutes."
+                    instance: "/ai/query"
+                    timestamp: "2024-03-20T16:20:00Z"
+                    requestId: "req_nop456qrs789"
       x-rate-limit:
         limit: 50
         period: 1 day
 
+  # =========================================================================
+  # WEBHOOKS
+  # =========================================================================
   /webhooks/payment:
     post:
-      tags:
-        - Webhooks
-      summary: Payment provider webhook
+      tags: [Webhooks]
+      summary: Receive payment provider event
       description: |
-        Receives payment events from payment providers (Stripe, PayPal, etc.)
-        
-        **Security:** Requests must include signature verification header.
+        Receives and processes payment lifecycle events from integrated providers.
+        Every request must include the appropriate provider-specific HMAC signature header.
       operationId: handlePaymentWebhook
+      security: []
+      parameters:
+        - name: Stripe-Signature
+          in: header
+          schema: { type: string }
+          description: HMAC-SHA256 signature for Stripe payloads
+        - name: Paypal-Transmission-Sig
+          in: header
+          schema: { type: string }
+          description: RSA signature for PayPal payloads
+        - name: Apple-Pay-Signature
+          in: header
+          schema: { type: string }
+          description: Signature for Apple Pay payloads
+        - name: GCP-Signature
+          in: header
+          schema: { type: string }
+          description: Signature for Google Pay payloads
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                provider:
-                  type: string
-                  enum: [stripe, paypal, apple_pay, google_pay]
-                event:
-                  type: string
-                data:
-                  type: object
+              $ref: '#/components/schemas/PaymentWebhookPayload'
+            examples:
+              stripePaymentSuccess:
+                summary: Stripe — payment_intent.succeeded
+                value:
+                  provider: "stripe"
+                  event: "payment_intent.succeeded"
+                  data:
+                    id: "pi_3OxYZ2ElkTMg"
+                    amount: 4999
+                    currency: "usd"
+                    customer: "cus_abc123"
+                    metadata:
+                      userId: "usr_12345abcde"
+                      courseId: "crs_english_101"
+              stripeRefund:
+                summary: Stripe — charge.refunded
+                value:
+                  provider: "stripe"
+                  event: "charge.refunded"
+                  data:
+                    id: "ch_3OxYZ2ElkTMg"
+                    amount_refunded: 4999
+                    currency: "usd"
       responses:
         '200':
-          description: Webhook processed successfully
+          description: Webhook event processed successfully
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
+              examples:
+                processed:
+                  summary: Event acknowledged
+                  value:
+                    success: true
+                    message: "Webhook event processed successfully."
+                    timestamp: "2024-03-20T16:25:00Z"
+                    requestId: "req_opq567rst890"
         '400':
-          description: Invalid webhook payload
+          description: Malformed or unrecognised webhook payload
           content:
+            application/problem+json:
+              schema:
                 $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                unknownProvider:
+                  summary: Unsupported payment provider
+                  value:
+                    type: "https://api.edulearn.com/errors/validation-error"
+                    title: "Validation Error"
+                    status: 400
+                    detail: "Unsupported payment provider: 'klarna'."
+                    instance: "/webhooks/payment"
+                    timestamp: "2024-03-20T16:25:00Z"
+                    requestId: "req_opq567rst890"
+                    errors:
+                      - field: "provider"
+                        message: "Must be one of: stripe, paypal, apple_pay, google_pay."
+                        code: "INVALID_ENUM_VALUE"
         '401':
-          description: Invalid signature
+          description: Webhook signature verification failed — payload rejected
           content:
+            application/problem+json:
+              schema:
                 $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                badSignature:
+                  summary: Signature mismatch
+                  value:
+                    type: "https://api.edulearn.com/errors/invalid-webhook-signature"
+                    title: "Unauthorized"
+                    status: 401
+                    detail: "The webhook signature could not be verified. Ensure you are using the correct signing secret."
+                    instance: "/webhooks/payment"
+                    timestamp: "2024-03-20T16:25:00Z"
+                    requestId: "req_opq567rst890"
+        '500':
+          $ref: '#/components/responses/ServerError'
       x-webhook-secret-required: true
 
+  # =========================================================================
+  # ADMIN
+  # =========================================================================
   /admin/analytics:
     get:
-      tags:
-        - Admin
-      summary: Get analytics dashboard data
+      tags: [Admin]
+      summary: Retrieve analytics dashboard data
       description: |
-        Retrieves comprehensive analytics for admin dashboard.
-        
-        **Metrics Available:**
-        - User acquisition and retention
-        - Revenue and purchase trends
-        - Content engagement metrics
-        - AI usage statistics
-        - System performance monitoring
+        Returns platform-wide metrics for the admin dashboard.
+        Requires `admin` or `analyst` JWT role claim.
       operationId: getAnalytics
       security:
         - bearerAuth: []
-        - adminAuth: []
       parameters:
         - name: fromDate
           in: query
@@ -927,21 +1965,22 @@ paths:
           schema:
             type: string
             format: date-time
-          description: Start date for analytics (ISO 8601)
+          description: Analytics window start (ISO 8601)
+          example: "2024-01-01T00:00:00Z"
         - name: toDate
           in: query
           required: true
           schema:
             type: string
             format: date-time
-          description: End date for analytics (ISO 8601)
+          description: Analytics window end (ISO 8601)
+          example: "2024-03-31T23:59:59Z"
         - name: interval
           in: query
           schema:
             type: string
             enum: [hourly, daily, weekly, monthly]
             default: daily
-          description: Aggregation interval
         - name: metrics
           in: query
           schema:
@@ -951,7 +1990,7 @@ paths:
               enum: [users, revenue, engagement, content, ai, performance]
           style: form
           explode: false
-          description: Specific metrics to include
+          description: Metrics to include — all included if omitted
       responses:
         '200':
           description: Analytics data retrieved successfully
@@ -959,93 +1998,222 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AnalyticsDashboard'
-        '403':
-          description: Insufficient permissions
+              examples:
+                q1Report:
+                  summary: Q1 2024 platform analytics
+                  value:
+                    period:
+                      from: "2024-01-01T00:00:00Z"
+                      to: "2024-03-31T23:59:59Z"
+                    summary:
+                      totalUsers: 125000
+                      newUsers: 18450
+                      activeUsers: 32450
+                      totalDownloads: 345678
+                      totalPurchases: 12345
+                      revenue: 987654.32
+                      avgRating: 4.7
+                      completionRate: 0.68
+                    trends:
+                      users:
+                        - date: "2024-01-01"
+                          count: 120000
+                        - date: "2024-02-01"
+                          count: 122500
+                        - date: "2024-03-01"
+                          count: 125000
+                      revenue:
+                        - date: "2024-01-01"
+                          amount: 310000.00
+                        - date: "2024-02-01"
+                          amount: 334000.00
+                        - date: "2024-03-01"
+                          amount: 343654.32
+                      engagement:
+                        - date: "2024-01-01"
+                          avgSessionMinutes: 24.5
+                        - date: "2024-02-01"
+                          avgSessionMinutes: 26.1
+                        - date: "2024-03-01"
+                          avgSessionMinutes: 27.8
+                    topResources:
+                      - resourceId: "res_grammar_123"
+                        title: "English Grammar Mastery: Present Perfect"
+                        downloads: 18420
+                        rating: 4.7
+                      - resourceId: "res_math_456"
+                        title: "Quadratic Equations Explained"
+                        downloads: 15300
+                        rating: 4.6
+                    userRetention:
+                      day1: 0.75
+                      day7: 0.45
+                      day30: 0.28
+                      day90: 0.15
+                    aiUsage:
+                      totalQueries: 234560
+                      avgResponseTime: 1240
+                      topTopics:
+                        - "present perfect tense"
+                        - "quadratic equations"
+                        - "TOEFL vocabulary"
+        '400':
+          description: Invalid date range or parameters
           content:
+            application/problem+json:
+              schema:
                 $ref: '#/components/schemas/ProblemDetail'
-      x-roles:
-        - admin
-        - analyst
+              examples:
+                badDateRange:
+                  summary: fromDate after toDate
+                  value:
+                    type: "https://api.edulearn.com/errors/validation-error"
+                    title: "Validation Error"
+                    status: 400
+                    detail: "fromDate must be before toDate."
+                    instance: "/admin/analytics"
+                    timestamp: "2024-03-20T16:30:00Z"
+                    requestId: "req_pqr678stu901"
+                    errors:
+                      - field: "fromDate"
+                        message: "fromDate must be earlier than toDate."
+                        code: "INVALID_DATE_RANGE"
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          description: Caller does not have admin or analyst role
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetail'
+              examples:
+                insufficientRole:
+                  summary: Regular user attempting admin access
+                  value:
+                    type: "https://api.edulearn.com/errors/forbidden"
+                    title: "Forbidden"
+                    status: 403
+                    detail: "Access to analytics requires the 'admin' or 'analyst' role."
+                    instance: "/admin/analytics"
+                    timestamp: "2024-03-20T16:30:00Z"
+                    requestId: "req_pqr678stu901"
+        '500':
+          $ref: '#/components/responses/ServerError'
+      x-roles: [admin, analyst]
 
+  # =========================================================================
+  # HEALTH
+  # =========================================================================
   /health:
     get:
-      tags:
-        - Health
-      summary: Comprehensive health check
-      description: |
-        Performs detailed health checks of all system components.
-        
-        **Checks Performed:**
-        - Database connectivity
-        - AI service availability
-        - Storage service status
-        - Cache service health
-        - Message queue status
+      tags: [Health]
+      summary: API and service health check
       operationId: healthCheck
+      security: []
       parameters:
         - name: detailed
           in: query
           schema:
             type: boolean
             default: false
-          description: Include detailed component status
+          description: Include per-service latency metrics
       responses:
         '200':
-          description: API health status
+          description: API is healthy or degraded but serving requests
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  status:
-                    type: string
-                    enum: [healthy, degraded, unhealthy]
-                  version:
-                    type: string
-                  timestamp:
-                    type: string
-                    format: date-time
-                  services:
-                    type: object
-                    additionalProperties:
-                      type: object
-                      properties:
-                        status:
-                          type: string
-                          enum: [up, down, degraded]
-                        latency:
-                          type: integer
-                          description: Response time in milliseconds
-                  metrics:
-                    type: object
-                    properties:
-                      uptime:
-                        type: integer
-                      requestsPerMinute:
-                        type: number
-                      averageResponseTime:
-                        type: number
+                $ref: '#/components/schemas/HealthStatus'
               examples:
                 healthy:
+                  summary: All systems operational
                   value:
                     status: "healthy"
                     version: "1.0.0"
-                    timestamp: "2024-03-20T15:30:00Z"
+                    timestamp: "2024-03-20T16:35:00Z"
                     services:
                       database:
                         status: "up"
-                        latency: 45
+                        latency: 12
                       ai_service:
                         status: "up"
-                        latency: 120
+                        latency: 95
                       storage:
                         status: "up"
-                        latency: 67
+                        latency: 22
+                      cache:
+                        status: "up"
+                        latency: 3
+                      message_queue:
+                        status: "up"
+                        latency: 8
                     metrics:
-                      uptime: 3600000
-                      requestsPerMinute: 250
-                      averageResponseTime: 89
+                      uptime: 864000000
+                      requestsPerMinute: 312.4
+                      averageResponseTime: 87.2
+                degraded:
+                  summary: Partial degradation (AI service slow)
+                  value:
+                    status: "degraded"
+                    version: "1.0.0"
+                    timestamp: "2024-03-20T16:35:00Z"
+                    services:
+                      database:
+                        status: "up"
+                        latency: 14
+                      ai_service:
+                        status: "degraded"
+                        latency: 4200
+                      storage:
+                        status: "up"
+                        latency: 25
+                      cache:
+                        status: "up"
+                        latency: 4
+                      message_queue:
+                        status: "up"
+                        latency: 9
+                    metrics:
+                      uptime: 864000000
+                      requestsPerMinute: 280.1
+                      averageResponseTime: 210.5
+        '503':
+          description: One or more critical services are down — API cannot serve requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+              examples:
+                databaseDown:
+                  summary: Database unreachable
+                  value:
+                    status: "unhealthy"
+                    version: "1.0.0"
+                    timestamp: "2024-03-20T16:35:00Z"
+                    services:
+                      database:
+                        status: "down"
+                        latency: null
+                      ai_service:
+                        status: "up"
+                        latency: 102
+                      storage:
+                        status: "up"
+                        latency: 28
+                      cache:
+                        status: "up"
+                        latency: 3
+                      message_queue:
+                        status: "up"
+                        latency: 7
+                    metrics:
+                      uptime: 864000000
+                      requestsPerMinute: 0
+                      averageResponseTime: null
 
+# ---------------------------------------------------------------------------
+# COMPONENTS
+# ---------------------------------------------------------------------------
 components:
   securitySchemes:
     bearerAuth:
@@ -1053,18 +2221,9 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: |
-        JWT token obtained from login/register endpoints.
-        
-        Format: `Bearer <token>`
-        Expires in: 1 hour
-    adminAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-      description: |
-        JWT token with admin role claims.
-        
-        Requires `role: admin` in token payload.
+        JWT obtained from `/auth/login` or `/auth/register`.
+        Format: `Authorization: Bearer <token>`
+        Expires: 3600 seconds. Use `/auth/refresh` to rotate.
     apiKeyAuth:
       type: apiKey
       in: header
@@ -1074,60 +2233,54 @@ components:
   schemas:
     ProblemDetail:
       type: object
-      description: RFC 7807 Problem Details for HTTP APIs
-      required:
-        - type
-        - title
-        - status
+      description: RFC 7807 Problem Details object returned on all error responses
+      required: [type, title, status]
       properties:
         type:
           type: string
           format: uri
-          description: URI identifying problem type
           example: "https://api.edulearn.com/errors/validation-error"
         title:
           type: string
-          description: Short human-readable summary
           example: "Validation Error"
         status:
           type: integer
-          description: HTTP status code
+          minimum: 100
+          maximum: 599
           example: 400
         detail:
           type: string
-          description: Human-readable explanation
-          example: "The request contains invalid fields"
+          example: "The request contains invalid fields."
         instance:
           type: string
           format: uri
-          description: URI identifying specific occurrence
           example: "/auth/register"
         errors:
           type: array
-          description: Detailed validation errors
           items:
             type: object
+            required: [field, message]
             properties:
               field:
                 type: string
                 example: "password"
               message:
                 type: string
-                example: "Password must contain at least one uppercase letter"
+                example: "Password must contain at least one uppercase letter."
               code:
                 type: string
                 example: "PASSWORD_TOO_WEAK"
         timestamp:
           type: string
           format: date-time
-          description: When the error occurred
+          example: "2024-03-20T15:30:00Z"
         requestId:
           type: string
-          description: Unique request identifier for tracing
           example: "req_abc123def456"
 
     SuccessResponse:
       type: object
+      required: [success]
       properties:
         success:
           type: boolean
@@ -1135,7 +2288,7 @@ components:
           example: true
         message:
           type: string
-          example: "Operation completed successfully"
+          example: "Operation completed successfully."
         timestamp:
           type: string
           format: date-time
@@ -1146,6 +2299,7 @@ components:
 
     Pagination:
       type: object
+      required: [page, limit, totalPages, totalItems, hasNext, hasPrev]
       properties:
         page:
           type: integer
@@ -1158,9 +2312,11 @@ components:
           example: 20
         totalPages:
           type: integer
+          minimum: 0
           example: 5
         totalItems:
           type: integer
+          minimum: 0
           example: 97
         hasNext:
           type: boolean
@@ -1168,49 +2324,38 @@ components:
         hasPrev:
           type: boolean
           example: false
-        nextPage:
-          type: integer
-          example: 2
-        prevPage:
-          type: integer
-          example: null
 
     RegistrationRequest:
       type: object
-      required:
-        - phoneNumber
-        - password
-        - confirmPassword
+      required: [phoneNumber, password, confirmPassword, consents]
       properties:
         phoneNumber:
           type: string
           pattern: '^\+[1-9]\d{1,14}$'
-          example: "+1234567890"
-          description: Phone number in E.164 format
+          example: "+12125550101"
         password:
           type: string
           format: password
           minLength: 8
           maxLength: 128
           pattern: '^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$'
-          description: Must contain uppercase, lowercase, number, and special character
         confirmPassword:
           type: string
           format: password
         email:
           type: string
           format: email
-          description: Optional email for password recovery
+          maxLength: 254
         firstName:
           type: string
           minLength: 1
           maxLength: 50
-          pattern: '^[a-zA-Z\s\-'\'']+$'
+          pattern: "^[a-zA-Z\\s\\-']+$"
         lastName:
           type: string
           minLength: 1
           maxLength: 50
-          pattern: '^[a-zA-Z\s\-'\'']+$'
+          pattern: "^[a-zA-Z\\s\\-']+$"
         educationLevel:
           type: string
           enum: [high_school, college, graduate, professional]
@@ -1228,32 +2373,30 @@ components:
           example: "America/New_York"
         consents:
           type: object
+          required: [termsAccepted, dataProcessing]
           properties:
             marketing:
               type: boolean
               default: false
             dataProcessing:
               type: boolean
-              default: true
             termsAccepted:
               type: boolean
-              default: true
 
     LoginRequest:
       type: object
-      required:
-        - phoneNumber
-        - password
+      required: [phoneNumber, password]
       properties:
         phoneNumber:
           type: string
-          description: Registered phone number
+          pattern: '^\+[1-9]\d{1,14}$'
+          example: "+12125550101"
         password:
           type: string
           format: password
         deviceId:
           type: string
-          description: Unique device identifier for tracking
+          maxLength: 128
         deviceInfo:
           type: object
           properties:
@@ -1262,27 +2405,27 @@ components:
               enum: [ios, android, web]
             version:
               type: string
+              maxLength: 20
             model:
               type: string
+              maxLength: 100
             appVersion:
               type: string
+              maxLength: 20
 
     AuthResponse:
       type: object
+      required: [success, data]
       properties:
         success:
           type: boolean
           example: true
         message:
           type: string
-          example: "Authentication successful"
+          example: "Authentication successful."
         data:
           type: object
-          required:
-            - userId
-            - accessToken
-            - refreshToken
-            - expiresIn
+          required: [userId, accessToken, refreshToken, expiresIn, tokenType]
           properties:
             userId:
               type: string
@@ -1290,13 +2433,12 @@ components:
               example: "usr_12345abcde"
             accessToken:
               type: string
-              description: JWT access token (expires in 1 hour)
+              description: JWT access token (1-hour lifetime)
             refreshToken:
               type: string
-              description: JWT refresh token (expires in 30 days)
+              description: JWT refresh token (30-day lifetime, single-use)
             expiresIn:
               type: integer
-              description: Token expiration time in seconds
               example: 3600
             tokenType:
               type: string
@@ -1304,75 +2446,72 @@ components:
               default: "Bearer"
             verificationRequired:
               type: boolean
-              description: True if phone/email verification pending
+              description: True when phone OTP verification is still pending
 
     TokenResponse:
       type: object
+      required: [success, data]
       properties:
         success:
           type: boolean
           example: true
         data:
           type: object
+          required: [accessToken, expiresIn, tokenType]
           properties:
             accessToken:
               type: string
             expiresIn:
               type: integer
+              example: 3600
             tokenType:
               type: string
+              enum: [Bearer]
               default: "Bearer"
 
     RefreshTokenRequest:
       type: object
-      required:
-        - refreshToken
+      required: [refreshToken]
       properties:
         refreshToken:
           type: string
+          minLength: 1
 
     UserProfile:
       type: object
+      required: [userId, phoneNumber, phoneVerified, createdAt]
       properties:
         userId:
           type: string
+          pattern: '^usr_[a-zA-Z0-9]+$'
           example: "usr_12345abcde"
         phoneNumber:
           type: string
-          example: "+1234567890"
+          example: "+12125550101"
         phoneVerified:
           type: boolean
           example: true
         email:
           type: string
           format: email
-          example: "john.doe@example.com"
         emailVerified:
           type: boolean
-          example: true
         firstName:
           type: string
-          example: "John"
         lastName:
           type: string
-          example: "Doe"
-        displayName:
-          type: string
-          example: "John Doe"
         educationLevel:
           type: string
           enum: [high_school, college, graduate, professional]
         examType:
           type: string
-          example: "TOEFL"
+          enum: [TOEFL, IGCSE, SAT, ACT, GRE, GMAT, IELTS, NONE]
         createdAt:
           type: string
           format: date-time
-          example: "2024-01-15T10:30:00Z"
         lastLogin:
           type: string
           format: date-time
-          example: "2024-03-20T14:25:00Z"
         preferences:
           type: object
           properties:
@@ -1399,61 +2538,65 @@ components:
           properties:
             coursesEnrolled:
               type: integer
-              example: 5
+              minimum: 0
             coursesCompleted:
               type: integer
-              example: 2
+              minimum: 0
             totalStudyTime:
               type: integer
-              description: Total study time in minutes
-              example: 3240
+              minimum: 0
+              description: Minutes
             resourcesAccessed:
               type: integer
-              example: 87
+              minimum: 0
             quizzesTaken:
               type: integer
-              example: 23
+              minimum: 0
             averageScore:
               type: number
               format: float
               minimum: 0
               maximum: 100
-              example: 78.5
             currentStreak:
               type: integer
-              description: Consecutive days with study activity
-              example: 7
+              minimum: 0
             longestStreak:
               type: integer
-              example: 15
+              minimum: 0
             totalPoints:
               type: integer
-              description: Gamification points earned
-              example: 1250
+              minimum: 0
             level:
               type: integer
               minimum: 1
-              example: 5
 
     UserProfileUpdate:
       type: object
+      minProperties: 1
       properties:
         firstName:
           type: string
           minLength: 1
           maxLength: 50
+          pattern: "^[a-zA-Z\\s\\-']+$"
         lastName:
           type: string
           minLength: 1
           maxLength: 50
+          pattern: "^[a-zA-Z\\s\\-']+$"
         educationLevel:
           type: string
           enum: [high_school, college, graduate, professional]
+        examType:
+          type: string
+          enum: [TOEFL, IGCSE, SAT, ACT, GRE, GMAT, IELTS, NONE]
         email:
           type: string
           format: email
+          maxLength: 254
         preferences:
           type: object
+          minProperties: 1
           properties:
             language:
               type: string
@@ -1469,114 +2612,181 @@ components:
               minimum: 0
               maximum: 480
 
+    UserProgressSummary:
+      type: object
+      properties:
+        overall:
+          type: object
+          properties:
+            coursesEnrolled: { type: integer, minimum: 0 }
+            coursesCompleted: { type: integer, minimum: 0 }
+            completionRate:
+              type: number
+              format: float
+              minimum: 0
+              maximum: 1
+            totalStudyTime: { type: integer, minimum: 0, description: Minutes }
+            averageQuizScore:
+              type: number
+              format: float
+              minimum: 0
+              maximum: 100
+            streak: { type: integer, minimum: 0 }
+            totalPoints: { type: integer, minimum: 0 }
+            level: { type: integer, minimum: 1 }
+        byCourse:
+          type: array
+          items:
+            type: object
+            properties:
+              courseId:
+                type: string
+                pattern: '^crs_[a-zA-Z0-9]+$'
+              courseTitle: { type: string }
+              enrollmentDate: { type: string, format: date-time }
+              completionPercentage:
+                type: integer
+                minimum: 0
+                maximum: 100
+              timeSpent: { type: integer, minimum: 0, description: Minutes }
+              quizScores:
+                type: array
+                items:
+                  type: integer
+                  minimum: 0
+                  maximum: 100
+        recentActivity:
+          type: array
+          items:
+            type: object
+            properties:
+              date: { type: string, format: date-time }
+              activityType:
+                type: string
+                enum: [quiz, video, pdf, exercise, interactive, audio]
+              resourceTitle: { type: string }
+              score:
+                type: integer
+                minimum: 0
+                maximum: 100
+                nullable: true
+              timeSpent: { type: integer, minimum: 0, description: Minutes }
+        timeSeries:
+          type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/ProgressDataPoint'
+
+    ProgressDataPoint:
+      type: object
+      properties:
+        period:
+          type: string
+          example: "2024-W10"
+        studyTime:
+          type: integer
+          minimum: 0
+          description: Study time in minutes
+        quizzesCompleted:
+          type: integer
+          minimum: 0
+        averageScore:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 100
+        resourcesAccessed:
+          type: integer
+          minimum: 0
+
+    ResourceListResponse:
+      type: object
+      required: [success, data, pagination]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Resource'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+        filters:
+          type: object
+          additionalProperties: true
+        _links:
+          type: object
+          properties:
+            self: { type: string, format: uri }
+            next: { type: string, format: uri }
+            prev: { type: string, format: uri }
+            first: { type: string, format: uri }
+            last: { type: string, format: uri }
+
     Resource:
       type: object
+      required: [id, title, type, accessType]
       properties:
         id:
           type: string
           pattern: '^res_[a-zA-Z0-9]+$'
           example: "res_grammar_123"
-        title:
-          type: string
-          example: "English Grammar Mastery: Present Perfect"
-        description:
-          type: string
-          example: "Comprehensive guide to present perfect tense with exercises"
+        title: { type: string, maxLength: 300 }
+        description: { type: string, maxLength: 2000 }
         type:
           type: string
           enum: [video, pdf, quiz, exercise, interactive, audio]
-          example: "video"
         educationLevel:
           type: string
           enum: [high_school, college, graduate, professional]
         examType:
           type: string
           enum: [TOEFL, IGCSE, SAT, ACT, GRE, GMAT, IELTS, CUSTOM, NONE]
-        subject:
-          type: string
-          example: "English Grammar"
+        subject: { type: string, maxLength: 100 }
         courseId:
           type: string
           pattern: '^crs_[a-zA-Z0-9]+$'
-          example: "crs_english_101"
         tags:
           type: array
-          items:
-            type: string
-          example: ["grammar", "present-perfect", "intermediate"]
-        thumbnail:
-          type: string
-          format: uri
-          example: "https://cdn.edulearn.com/resources/thumbnails/grammar-123.jpg"
-        fileSize:
-          type: integer
-          description: Size in bytes
-          example: 15728640
-        duration:
-          type: integer
-          description: Duration in minutes for videos/quizzes
-          example: 15
-        pages:
-          type: integer
-          description: Number of pages for PDFs
-          example: 25
-        author:
-          type: string
-          example: "Dr. Sarah Johnson"
+          items: { type: string, maxLength: 50 }
+          maxItems: 20
+        thumbnail: { type: string, format: uri }
+        fileSize: { type: integer, minimum: 0, description: Bytes }
+        duration: { type: integer, minimum: 0, description: Minutes }
+        pages: { type: integer, minimum: 1 }
+        author: { type: string, maxLength: 200 }
         version:
           type: string
-          example: "2.1.0"
-        createdAt:
-          type: string
-          format: date-time
-          example: "2024-01-15T10:30:00Z"
-        updatedAt:
-          type: string
-          format: date-time
-          example: "2024-02-20T14:25:00Z"
-        popularity:
-          type: integer
-          description: Number of accesses/downloads
-          example: 15420
+          pattern: '^\d+\.\d+\.\d+$'
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        popularity: { type: integer, minimum: 0 }
         rating:
           type: number
           format: float
           minimum: 0
           maximum: 5
-          example: 4.7
-        ratingCount:
-          type: integer
-          example: 325
-        isBookmarked:
-          type: boolean
-          example: true
-        isDownloaded:
-          type: boolean
-          example: false
+        ratingCount: { type: integer, minimum: 0 }
+        isBookmarked: { type: boolean }
+        isDownloaded: { type: boolean }
         accessType:
           type: string
           enum: [free, premium, enrolled_only]
-          example: "premium"
         difficulty:
           type: string
           enum: [beginner, intermediate, advanced, expert]
-          example: "intermediate"
         language:
           type: string
           enum: [en, es, fr, zh, ar]
-          example: "en"
         _links:
           type: object
           properties:
-            self:
-              type: string
-              format: uri
-            download:
-              type: string
-              format: uri
-            bookmark:
-              type: string
-              format: uri
+            self: { type: string, format: uri }
+            download: { type: string, format: uri }
+            bookmark: { type: string, format: uri }
 
     ResourceDetail:
       allOf:
@@ -1588,23 +2798,18 @@ components:
               items:
                 type: object
                 properties:
-                  id:
-                    type: string
-                  title:
-                    type: string
+                  id: { type: string }
+                  title: { type: string }
                   type:
                     type: string
                     enum: [section, chapter, page, attachment]
-                  url:
-                    type: string
-                    format: uri
-                  order:
-                    type: integer
+                  url: { type: string, format: uri }
+                  order: { type: integer, minimum: 0 }
             prerequisites:
               type: array
               items:
                 type: string
-              example: ["res_basic_grammar_101", "res_parts_of_speech"]
+                pattern: '^res_[a-zA-Z0-9]+$'
             relatedResources:
               type: array
               items:
@@ -1616,14 +2821,13 @@ components:
             metadata:
               type: object
               properties:
-                isbn:
-                  type: string
-                publisher:
-                  type: string
+                isbn: { type: string }
+                publisher: { type: string }
                 publicationYear:
                   type: integer
-                edition:
-                  type: string
+                  minimum: 1900
+                  maximum: 2100
+                edition: { type: string }
             downloadFormats:
               type: array
               items:
@@ -1632,24 +2836,32 @@ components:
                   format:
                     type: string
                     enum: [pdf, epub, mobi, mp4, mp3]
-                  size:
-                    type: integer
-                  url:
-                    type: string
-                    format: uri
+                  size: { type: integer, minimum: 0 }
+                  url: { type: string, format: uri }
+
+    Review:
+      type: object
+      required: [id, userId, rating, createdAt]
+      properties:
+        id: { type: string }
+        userId:
+          type: string
+          pattern: '^usr_[a-zA-Z0-9]+$'
+        displayName: { type: string }
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        comment: { type: string, maxLength: 2000 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
 
     ResourceContribution:
       type: object
-      required:
-        - title
-        - type
+      required: [title, type, license]
       properties:
-        title:
-          type: string
-          maxLength: 200
-        description:
-          type: string
-          maxLength: 2000
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 2000 }
         type:
           type: string
           enum: [pdf, video, quiz, exercise, interactive]
@@ -1658,165 +2870,157 @@ components:
           enum: [high_school, college, graduate, professional]
         examType:
           type: string
-        subject:
-          type: string
+          enum: [TOEFL, IGCSE, SAT, ACT, GRE, GMAT, IELTS, NONE]
+        subject: { type: string, maxLength: 100 }
         courseId:
           type: string
+          pattern: '^crs_[a-zA-Z0-9]+$'
         tags:
           type: array
-          items:
-            type: string
+          items: { type: string, maxLength: 50 }
+          maxItems: 20
         file:
           type: string
           format: binary
-          description: The actual resource file
+          description: Resource file (multipart/form-data only)
         externalUrl:
           type: string
           format: uri
-          description: URL if contributing external content
-        notes:
-          type: string
-          maxLength: 500
-          description: Notes for the reviewer
+          maxLength: 2048
+        notes: { type: string, maxLength: 500 }
         license:
           type: string
           enum: [original, public_domain, creative_commons, fair_use]
-          default: "original"
 
     ResourceContributionResponse:
       type: object
+      required: [success, data]
       properties:
-        success:
-          type: boolean
-          example: true
-        message:
-          type: string
-          example: "Resource submitted for review"
+        success: { type: boolean, example: true }
+        message: { type: string }
         data:
           type: object
+          required: [contributionId, status, trackingUrl]
           properties:
             contributionId:
               type: string
               pattern: '^cont_[a-zA-Z0-9]+$'
-              example: "cont_abc123def"
             status:
               type: string
               enum: [pending, under_review, approved, rejected]
-              example: "pending"
             estimatedReviewTime:
               type: string
               pattern: '^\d+ hours$'
-              example: "48 hours"
             trackingUrl:
               type: string
               format: uri
-              example: "https://api.edulearn.com/v1/resources/contributions/cont_abc123def"
 
     Course:
       type: object
+      required: [id, title, price, currency]
       properties:
         id:
           type: string
           pattern: '^crs_[a-zA-Z0-9]+$'
-          example: "crs_english_101"
-        title:
-          type: string
-          example: "English Grammar Mastery"
-        description:
-          type: string
-          example: "Complete English grammar course for exam preparation"
+        title: { type: string, maxLength: 300 }
+        description: { type: string, maxLength: 5000 }
         educationLevel:
           type: string
           enum: [high_school, college, graduate, professional]
         examType:
           type: string
           enum: [TOEFL, IGCSE, SAT, ACT, GRE, GMAT, IELTS, CUSTOM]
-        category:
-          type: string
-          example: "Language Learning"
-        thumbnail:
-          type: string
-          format: uri
-        instructor:
-          type: string
-          example: "Dr. Sarah Johnson"
+        category: { type: string, maxLength: 100 }
+        thumbnail: { type: string, format: uri }
+        instructor: { type: string, maxLength: 200 }
         price:
           type: number
           format: float
           minimum: 0
-          example: 49.99
         currency:
           type: string
+          pattern: '^[A-Z]{3}$'
           default: "USD"
-          example: "USD"
-        isEnrolled:
-          type: boolean
-          example: false
+        isEnrolled: { type: boolean }
         progress:
           type: integer
           minimum: 0
           maximum: 100
-          example: 0
         rating:
           type: number
           format: float
           minimum: 0
           maximum: 5
-          example: 4.8
-        ratingCount:
-          type: integer
-          example: 1250
-        enrolledCount:
-          type: integer
-          example: 5432
-        duration:
-          type: integer
-          description: Total duration in minutes
-          example: 720
-        modules:
-          type: integer
-          example: 12
-        resources:
-          type: integer
-          example: 85
-        quizzes:
-          type: integer
-          example: 24
+        ratingCount: { type: integer, minimum: 0 }
+        enrolledCount: { type: integer, minimum: 0 }
+        duration: { type: integer, minimum: 0, description: Minutes }
+        modules: { type: integer, minimum: 0 }
+        resources: { type: integer, minimum: 0 }
+        quizzes: { type: integer, minimum: 0 }
         tags:
           type: array
-          items:
-            type: string
-          example: ["grammar", "writing", "exam-prep"]
-        certificateAvailable:
-          type: boolean
-          example: true
+          items: { type: string, maxLength: 50 }
+          maxItems: 20
+        certificateAvailable: { type: boolean }
         prerequisites:
           type: array
-          items:
-            type: string
-          example: ["Basic English understanding"]
+          items: { type: string }
+          maxItems: 10
         learningObjectives:
           type: array
+          items: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    CourseModulesResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: array
           items:
-            type: string
-          example: ["Master all English tenses", "Improve writing skills"]
-        createdAt:
+            $ref: '#/components/schemas/CourseModule'
+
+    CourseModule:
+      type: object
+      required: [id, title, order]
+      properties:
+        id: { type: string }
+        title: { type: string, maxLength: 300 }
+        order: { type: integer, minimum: 0 }
+        description: { type: string, maxLength: 1000 }
+        lessons:
+          type: array
+          items:
+            $ref: '#/components/schemas/CourseLesson'
+
+    CourseLesson:
+      type: object
+      required: [id, title, order, type]
+      properties:
+        id: { type: string }
+        title: { type: string, maxLength: 300 }
+        order: { type: integer, minimum: 0 }
+        type:
           type: string
-          format: date-time
-        updatedAt:
+          enum: [video, pdf, quiz, exercise, interactive, audio]
+        duration: { type: integer, minimum: 0, description: Minutes }
+        resourceId:
           type: string
-          format: date-time
+          pattern: '^res_[a-zA-Z0-9]+$'
+        isCompleted:
+          type: boolean
+          default: false
 
     AIQueryRequest:
       type: object
-      required:
-        - query
+      required: [query]
       properties:
         query:
           type: string
           minLength: 3
           maxLength: 2000
-          description: Natural language question from user
         context:
           type: object
           properties:
@@ -1834,7 +3038,6 @@ components:
               maxLength: 1000
             previousQueryId:
               type: string
-              description: For conversation context
         language:
           type: string
           enum: [en, es, fr, zh, ar]
@@ -1846,30 +3049,20 @@ components:
         includeSources:
           type: boolean
           default: true
-        temperature:
-          type: number
-          format: float
-          minimum: 0
-          maximum: 1
-          default: 0.7
-          description: Creativity level (0 = deterministic, 1 = creative)
         stepByStep:
           type: boolean
           default: false
-          description: Request step-by-step explanation for problem-solving
 
     AIQueryResponse:
       type: object
+      required: [success, data, queryId]
       properties:
-        success:
-          type: boolean
-          example: true
+        success: { type: boolean, example: true }
         data:
           type: object
+          required: [answer]
           properties:
-            answer:
-              type: string
-              example: "The present perfect tense connects past actions to the present..."
+            answer: { type: string }
             sources:
               type: array
               items:
@@ -1877,12 +3070,10 @@ components:
                 properties:
                   resourceId:
                     type: string
-                  title:
-                    type: string
-                  pageNumber:
-                    type: integer
-                  excerpt:
-                    type: string
+                    pattern: '^res_[a-zA-Z0-9]+$'
+                  title: { type: string }
+                  pageNumber: { type: integer, minimum: 1 }
+                  excerpt: { type: string }
                   relevance:
                     type: number
                     format: float
@@ -1893,78 +3084,65 @@ components:
               format: float
               minimum: 0
               maximum: 1
-              example: 0.95
             suggestions:
               type: array
-              items:
-                type: string
-              example: ["Practice with exercise set 5.2", "Watch the video tutorial"]
+              items: { type: string }
             relatedQuestions:
               type: array
-              items:
-                type: string
-              example: ["When do we use present perfect continuous?"]
+              items: { type: string }
             metadata:
               type: object
               properties:
-                model:
-                  type: string
-                tokensUsed:
-                  type: integer
-        processingTime:
-          type: integer
-          description: Processing time in milliseconds
-          example: 1250
+                model: { type: string }
+                tokensUsed: { type: integer, minimum: 0 }
+        processingTime: { type: integer, minimum: 0, description: Milliseconds }
         queryId:
           type: string
           pattern: '^aiq_[a-zA-Z0-9]+$'
-          example: "aiq_abc123def"
-        remainingQueries:
-          type: integer
-          example: 42
+        remainingQueries: { type: integer, minimum: 0 }
+
+    PaymentWebhookPayload:
+      type: object
+      required: [provider, event, data]
+      properties:
+        provider:
+          type: string
+          enum: [stripe, paypal, apple_pay, google_pay]
+        event:
+          type: string
+          maxLength: 100
+        data:
+          type: object
+          additionalProperties: true
 
     AnalyticsDashboard:
       type: object
       properties:
         period:
           type: object
+          required: [from, to]
           properties:
-            from:
-              type: string
-              format: date-time
-            to:
-              type: string
-              format: date-time
+            from: { type: string, format: date-time }
+            to: { type: string, format: date-time }
         summary:
           type: object
           properties:
-            totalUsers:
-              type: integer
-              example: 125000
-            newUsers:
-              type: integer
-              example: 5432
-            activeUsers:
-              type: integer
-              example: 32450
-            totalDownloads:
-              type: integer
-              example: 345678
-            totalPurchases:
-              type: integer
-              example: 12345
-            revenue:
-              type: number
-              format: float
-              example: 987654.32
+            totalUsers: { type: integer, minimum: 0 }
+            newUsers: { type: integer, minimum: 0 }
+            activeUsers: { type: integer, minimum: 0 }
+            totalDownloads: { type: integer, minimum: 0 }
+            totalPurchases: { type: integer, minimum: 0 }
+            revenue: { type: number, format: double, minimum: 0 }
             avgRating:
               type: number
               format: float
-              example: 4.7
+              minimum: 0
+              maximum: 5
             completionRate:
               type: number
               format: float
-              example: 0.68
+              minimum: 0
+              maximum: 1
         trends:
           type: object
           properties:
@@ -1973,31 +3151,22 @@ components:
               items:
                 type: object
                 properties:
-                  date:
-                    type: string
-                    format: date
-                  count:
-                    type: integer
+                  date: { type: string, format: date }
+                  count: { type: integer, minimum: 0 }
             revenue:
               type: array
               items:
                 type: object
                 properties:
-                  date:
-                    type: string
-                    format: date
-                  amount:
-                    type: number
+                  date: { type: string, format: date }
+                  amount: { type: number, minimum: 0 }
             engagement:
               type: array
               items:
                 type: object
                 properties:
-                  date:
-                    type: string
-                    format: date
-                  avgSessionMinutes:
-                    type: number
+                  date: { type: string, format: date }
+                  avgSessionMinutes: { type: number, minimum: 0 }
         topResources:
           type: array
           items:
@@ -2005,42 +3174,78 @@ components:
             properties:
               resourceId:
                 type: string
-              title:
-                type: string
-              downloads:
-                type: integer
+                pattern: '^res_[a-zA-Z0-9]+$'
+              title: { type: string }
+              downloads: { type: integer, minimum: 0 }
               rating:
                 type: number
+                format: float
+                minimum: 0
+                maximum: 5
         userRetention:
           type: object
           properties:
             day1:
               type: number
               format: float
-              example: 0.75
+              minimum: 0
+              maximum: 1
             day7:
               type: number
               format: float
-              example: 0.45
+              minimum: 0
+              maximum: 1
             day30:
               type: number
               format: float
-              example: 0.28
+              minimum: 0
+              maximum: 1
             day90:
               type: number
               format: float
-              example: 0.15
+              minimum: 0
+              maximum: 1
         aiUsage:
           type: object
           properties:
-            totalQueries:
-              type: integer
-            avgResponseTime:
-              type: integer
+            totalQueries: { type: integer, minimum: 0 }
+            avgResponseTime: { type: integer, minimum: 0, description: Milliseconds }
             topTopics:
               type: array
-              items:
+              items: { type: string }
+
+    HealthStatus:
+      type: object
+      required: [status, version, timestamp]
+      properties:
+        status:
+          type: string
+          enum: [healthy, degraded, unhealthy]
+        version:
+          type: string
+          pattern: '^\d+\.\d+\.\d+$'
+        timestamp:
+          type: string
+          format: date-time
+        services:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              status:
                 type: string
+                enum: [up, down, degraded]
+              latency:
+                type: integer
+                minimum: 0
+                nullable: true
+                description: Milliseconds (null if unreachable)
+        metrics:
+          type: object
+          properties:
+            uptime: { type: integer, minimum: 0, description: Milliseconds }
+            requestsPerMinute: { type: number, minimum: 0, nullable: true }
+            averageResponseTime: { type: number, minimum: 0, nullable: true, description: Milliseconds }
 
   parameters:
     ResourceId:
@@ -2050,7 +3255,7 @@ components:
       schema:
         type: string
         pattern: '^res_[a-zA-Z0-9]+$'
-      description: Unique identifier of the resource
+      description: Unique resource identifier
       example: "res_grammar_123"
 
     CourseId:
@@ -2060,7 +3265,7 @@ components:
       schema:
         type: string
         pattern: '^crs_[a-zA-Z0-9]+$'
-      description: Unique identifier of the course
+      description: Unique course identifier
       example: "crs_english_101"
 
     UserId:
@@ -2070,7 +3275,7 @@ components:
       schema:
         type: string
         pattern: '^usr_[a-zA-Z0-9]+$'
-      description: Unique identifier of the user
+      description: Unique user identifier
       example: "usr_12345abcde"
 
     PageParam:
@@ -2080,8 +3285,7 @@ components:
         type: integer
         minimum: 1
         default: 1
-      description: Page number for pagination
-      example: 1
+      description: Page number (1-indexed)
 
     LimitParam:
       name: limit
@@ -2091,17 +3295,15 @@ components:
         minimum: 1
         maximum: 100
         default: 20
-      description: Number of items per page
-      example: 20
+      description: Items per page (max 100)
 
   responses:
     UnauthorizedError:
-      description: Authentication required or invalid credentials
+      description: Authentication is missing, invalid, or expired
       headers:
         WWW-Authenticate:
-          schema:
-            type: string
-          description: Authentication requirements
+          schema: { type: string }
+          description: "Bearer realm=\"api.edulearn.com\""
       content:
         application/problem+json:
           schema:
@@ -2110,55 +3312,78 @@ components:
             type: "https://api.edulearn.com/errors/unauthorized"
             title: "Unauthorized"
             status: 401
-            detail: "Invalid or expired access token"
-            instance: "/api/v1/users/profile"
+            detail: "A valid Bearer token is required. Your token may be missing, expired, or malformed."
+            instance: "/users/profile"
             timestamp: "2024-03-20T15:30:00Z"
             requestId: "req_abc123def456"
 
     ForbiddenError:
-      description: Insufficient permissions for this operation
+      description: Authenticated but not authorised to perform this action
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetail'
+          example:
+            type: "https://api.edulearn.com/errors/forbidden"
+            title: "Forbidden"
+            status: 403
+            detail: "You do not have permission to perform this action."
+            instance: "/admin/analytics"
+            timestamp: "2024-03-20T15:30:00Z"
+            requestId: "req_abc123def456"
 
     NotFoundError:
-      description: Requested resource not found
+      description: The requested resource does not exist
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetail'
+          example:
+            type: "https://api.edulearn.com/errors/not-found"
+            title: "Not Found"
+            status: 404
+            detail: "The requested resource could not be found."
+            instance: "/resources/res_unknown_000"
+            timestamp: "2024-03-20T15:30:00Z"
+            requestId: "req_abc123def456"
 
     ValidationError:
-      description: Invalid input data
+      description: Request body or parameters failed schema or semantic validation
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetail'
+          example:
+            type: "https://api.edulearn.com/errors/validation-error"
+            title: "Validation Error"
+            status: 400
+            detail: "One or more fields failed validation."
+            instance: "/auth/register"
+            timestamp: "2024-03-20T15:30:00Z"
+            requestId: "req_abc123def456"
+            errors:
+              - field: "phoneNumber"
+                message: "Must be in E.164 format."
+                code: "INVALID_PHONE_FORMAT"
 
     ServerError:
-      description: Internal server error
+      description: Unexpected server-side error — please retry with exponential back-off
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetail'
+          example:
+            type: "https://api.edulearn.com/errors/internal-server-error"
+            title: "Internal Server Error"
+            status: 500
+            detail: "An unexpected error occurred. Our team has been notified. Please try again later."
+            instance: "/auth/login"
+            timestamp: "2024-03-20T15:30:00Z"
+            requestId: "req_abc123def456"
 
 security:
   - bearerAuth: []
 
-tags:
-  - name: Authentication
-  - name: Users
-  - name: Resources
-  - name: AI Assistance
-  - name: Courses
-  - name: Purchases
-  - name: Progress
-  - name: Recommendations
-  - name: Admin
-  - name: Health
-  - name: Webhooks
-
 externalDocs:
-  description: Find more information about the EduLearn API
+  description: EduLearn API full documentation
   url: https://docs.edulearn.com
