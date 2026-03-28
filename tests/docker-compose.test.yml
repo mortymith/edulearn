@@ -1,0 +1,47 @@
+version: '3.8'
+
+services:
+  mongodb-test:
+    image: mongo:7.0
+    container_name: edulearn-mongodb-test
+    ports:
+      - "27018:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: testuser
+      MONGO_INITDB_ROOT_PASSWORD: testpass123
+      MONGO_INITDB_DATABASE: edulearn_test
+    volumes:
+      - ./docker/mongodb-test/init.js:/docker-entrypoint-initdb.d/init.js:ro
+      - mongodb_test_data:/data/db
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - test-network
+
+  mongo-express-test:
+    image: mongo-express:1.0.2-20
+    container_name: edulearn-mongo-express-test
+    ports:
+      - "8082:8081"
+    environment:
+      ME_CONFIG_MONGODB_ADMINUSERNAME: testuser
+      ME_CONFIG_MONGODB_ADMINPASSWORD: testpass123
+      ME_CONFIG_MONGODB_SERVER: mongodb-test
+      ME_CONFIG_BASICAUTH_USERNAME: admin
+      ME_CONFIG_BASICAUTH_PASSWORD: admin123
+    depends_on:
+      - mongodb-test
+    networks:
+      - test-network
+
+volumes:
+  mongodb_test_data:
+    driver: local
+
+networks:
+  test-network:
+    driver: bridge
