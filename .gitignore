@@ -34,6 +34,7 @@ mongodb_test_data/
 # IDE
 .vscode/
 .idea/
+**/.backend.egg-info
 
 # Coverage
 .coverage
