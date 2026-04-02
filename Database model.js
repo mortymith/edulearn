@@ -103,6 +103,50 @@ db.createCollection("users", {
   }
 });
 
+print("Creating verification_codes collection...");
+db.createCollection("verification_codes", {
+  validator: {
+    $jsonSchema: {
+      bsonType: "object",
+      required: ["userId", "code", "type", "target", "expiresAt"],
+      properties: {
+        _id: { bsonType: "objectId" },
+        userId: { bsonType: "objectId" },
+        code: { 
+          bsonType: "string", 
+          description: "The verification OTP or hashed token." 
+        },
+        type: { 
+          enum: ["phone_verification", "email_verification", "password_reset", "2fa"],
+          description: "Matches your VerificationType enum."
+        },
+        target: { 
+          bsonType: "string", 
+          description: "The specific phone number or email address being verified." 
+        },
+        attempts: { 
+          bsonType: "int", 
+          minimum: 0,
+          description: "Track failed attempts to prevent brute force."
+        },
+        verified: { 
+          bsonType: "bool",
+          description: "Flag to indicate if this specific code has been successfully used."
+        },
+        createdAt: { 
+          bsonType: "date",
+          description: "Mapped from your default_factory=datetime.now."
+        },
+        expiresAt: { 
+          bsonType: "date",
+          description: "The point in time when this code becomes invalid."
+        }
+      }
+    }
+  }
+});
+
+
 print("Creating courses collection...");
 db.createCollection("courses", {
   validator: {
@@ -511,6 +555,12 @@ db.users.createIndex({ status: 1, "timestamps.created": -1 });
 db.users.createIndex({ role: 1 });
 db.users.createIndex({ "activeDevices.pushToken": 1 });
 db.users.createIndex({ "timestamps.deleted": 1 });
+
+print("Creating indexes for verification_codes...");
+db.verification_codes.createIndex({ "expiresAt": 1 }, { expireAfterSeconds: 0 });
+db.verification_codes.createIndex({ userId: 1, type: 1 });
+db.verification_codes.createIndex({ target: 1 });
+
 
 print("Creating indexes for courses...");
 db.courses.createIndex({ slug: 1 }, { unique: true });
