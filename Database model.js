@@ -1,10 +1,8 @@
 // Switch to EduLearn database
 db = db.getSiblingDB("edulearn");
-
 // ============================================
 // Create collections with validation
 // ============================================
-
 print("Creating users collection...");
 db.createCollection("users", {
   validator: {
@@ -89,63 +87,36 @@ db.createCollection("users", {
             lastIp: { bsonType: "string" }
           }
         },
-          timestamps: {
+        verificationCodes: {
+          bsonType: "array",
+          maxItems: 20, // Prevents unbounded document growth
+          items: {
             bsonType: "object",
-            required: ["created"],
+            required: ["code", "type", "target", "expiresAt"],
             properties: {
-              created: { bsonType: "date" },
-              updated: { bsonType: "date" },
-              deleted: { bsonType: "date" }
+              code: { bsonType: "string", description: "OTP or hashed token" },
+              type: { enum: ["phone_verification", "email_verification", "password_reset", "2fa"] },
+              target: { bsonType: "string", description: "Phone/email being verified" },
+              attempts: { bsonType: "int", minimum: 0 },
+              verified: { bsonType: "bool" },
+              createdAt: { bsonType: "date" },
+              expiresAt: { bsonType: "date" }
             }
           }
-      }
-    }
-  }
-});
-
-print("Creating verification_codes collection...");
-db.createCollection("verification_codes", {
-  validator: {
-    $jsonSchema: {
-      bsonType: "object",
-      required: ["userId", "code", "type", "target", "expiresAt"],
-      properties: {
-        _id: { bsonType: "objectId" },
-        userId: { bsonType: "objectId" },
-        code: { 
-          bsonType: "string", 
-          description: "The verification OTP or hashed token." 
         },
-        type: { 
-          enum: ["phone_verification", "email_verification", "password_reset", "2fa"],
-          description: "Matches your VerificationType enum."
-        },
-        target: { 
-          bsonType: "string", 
-          description: "The specific phone number or email address being verified." 
-        },
-        attempts: { 
-          bsonType: "int", 
-          minimum: 0,
-          description: "Track failed attempts to prevent brute force."
-        },
-        verified: { 
-          bsonType: "bool",
-          description: "Flag to indicate if this specific code has been successfully used."
-        },
-        createdAt: { 
-          bsonType: "date",
-          description: "Mapped from your default_factory=datetime.now."
-        },
-        expiresAt: { 
-          bsonType: "date",
-          description: "The point in time when this code becomes invalid."
+        timestamps: {
+          bsonType: "object",
+          required: ["created"],
+          properties: {
+            created: { bsonType: "date" },
+            updated: { bsonType: "date" },
+            deleted: { bsonType: "date" }
+          }
         }
       }
     }
   }
 });
-
 
 print("Creating courses collection...");
 db.createCollection("courses", {
@@ -524,7 +495,6 @@ db.createCollection("offline_content", {
 // ============================================
 // Create Time-Series Collections (without validators)
 // ============================================
-
 print("Creating progress_buckets time-series collection...");
 db.createCollection("progress_buckets", {
   timeseries: {
@@ -533,7 +503,6 @@ db.createCollection("progress_buckets", {
     granularity: "minutes"
   }
 });
-
 print("Creating ai_interactions_ts time-series collection...");
 db.createCollection("ai_interactions_ts", {
   timeseries: {
@@ -546,7 +515,6 @@ db.createCollection("ai_interactions_ts", {
 // ============================================
 // Create Indexes
 // ============================================
-
 print("Creating indexes for users...");
 db.users.createIndex({ phoneNumber: 1 }, { unique: true });
 db.users.createIndex({ email: 1 }, { sparse: true });
@@ -555,12 +523,8 @@ db.users.createIndex({ status: 1, "timestamps.created": -1 });
 db.users.createIndex({ role: 1 });
 db.users.createIndex({ "activeDevices.pushToken": 1 });
 db.users.createIndex({ "timestamps.deleted": 1 });
-
-print("Creating indexes for verification_codes...");
-db.verification_codes.createIndex({ "expiresAt": 1 }, { expireAfterSeconds: 0 });
-db.verification_codes.createIndex({ userId: 1, type: 1 });
-db.verification_codes.createIndex({ target: 1 });
-
+// ✅ Index for embedded verification codes (query optimization)
+db.users.createIndex({ "verificationCodes.type": 1, "verificationCodes.target": 1 });
 
 print("Creating indexes for courses...");
 db.courses.createIndex({ slug: 1 }, { unique: true });
@@ -607,26 +571,10 @@ db.notifications.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 print("Creating indexes for offline_content...");
 db.offline_content.createIndex(
-  { userId: 1, resourceId: 1, "deviceInfo.deviceId": 1 }, 
+  { userId: 1, resourceId: 1, "deviceInfo.deviceId": 1 },
   { unique: true }
 );
 db.offline_content.createIndex({ status: 1, "timestamps.expires": 1 });
-
-// ============================================
-// Enable Sharding (commented out for single-node)
-// Uncomment these lines if using a sharded cluster
-// ============================================
-
-/*
-print("Configuring sharding...");
-sh.enableSharding("edulearn");
-sh.shardCollection("edulearn.users", { _id: "hashed" });
-sh.shardCollection("edulearn.courses", { _id: "hashed" });
-sh.shardCollection("edulearn.resources", { _id: "hashed" });
-sh.shardCollection("edulearn.enrollments", { userId: "hashed" });
-sh.shardCollection("edulearn.user_achievements", { userId: "hashed" });
-sh.shardCollection("edulearn.notifications", { userId: "hashed" });
-*/
 
 
 print("✅ EduLearn MongoDB setup complete!");

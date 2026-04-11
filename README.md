@@ -1,176 +1,244 @@
 # FastAPI REST API Project
 
-A modern, scalable REST API built with FastAPI following best practices and clean architecture principles.
+[![Python](https://img.shields.io/badge/Python-3.14+-blue.svg)](https://www.python.org)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.135+-009688.svg)](https://fastapi.tiangolo.com)
+[![MongoDB](https://img.shields.io/badge/MongoDB-Async-47A248.svg)](https://www.mongodb.com)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Code Style](https://img.shields.io/badge/Code%20Style-Ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
-## 🚀 Project Structure
+A modern, production-ready REST API built with **FastAPI** and **MongoDB**, following clean architecture principles, type safety, and industry best practices.
+
+---
+
+## ✨ Features
+
+- 🚀 **High Performance**: Async-first architecture with FastAPI and Motor (async MongoDB driver)
+- 🔐 **Secure Authentication**: JWT-based auth with bcrypt/passlib password hashing
+- 🧱 **Clean Architecture**: Clear separation between routes, services, repositories, and schemas
+- 🧪 **Test-Ready**: Comprehensive testing setup with pytest, pytest-asyncio, and factory-boy
+- 🐳 **Docker Support**: Production-ready containerization with docker-compose
+- 📦 **Type Safety**: Full type hints with Pydantic v2 validation
+- 🧹 **Code Quality**: Enforced linting and formatting with Ruff (Black-compatible)
+- 📚 **Auto Documentation**: Interactive Swagger UI and ReDoc out of the box
+
+---
+
+## 🛠️ Tech Stack
+
+| Category | Technology |
+|----------|-----------|
+| **Framework** | FastAPI ≥0.135.1 |
+| **Database** | MongoDB (Motor ≥3.7.1, PyMongo ≥4.16.0) |
+| **Authentication** | PyJWT ≥2.12.1, Passlib ≥1.7.4, bcrypt ≥5.0.0 |
+| **Testing** | pytest ≥9.0.2, pytest-asyncio, pytest-cov, pytest-mock |
+| **Test Data** | factory-boy ≥3.3.3, Faker ≥40.8.0 |
+| **Mocking** | mongomock ≥4.3.0 |
+| **File Handling** | python-multipart ≥0.0.22 |
+| **Code Quality** | Ruff ≥0.15.7 (linting + formatting) |
+| **Python** | ≥3.14 |
+
+---
+
+## 📁 Project Structure
 
 ```
 ├── app/
-│   ├── core/                   # Core configuration and settings
-│   ├── routes/                 # API route handlers
-│   ├── repositories/           # Data access layer
-│   ├── schemas/                # Pydantic schemas for request/response
-│   ├── services/               # Business logic and service layer
-│   ├── utils/                  # Utility functions and helpers
-│   └── dependencies/           # FastAPI dependencies and DI
-├── tests/                      # Test suite
-├── Dockerfile                  # Docker image configuration
-├── compose.yaml                # Multi-container setup
-├── .env                        # Environment variables
-└── pyproject.toml              # Python dependencies
+│   ├── core/                 # Config, settings, security constants
+│   ├── routes/               # API endpoint handlers (thin controllers)
+│   ├── repositories/         # Data access layer (MongoDB operations)
+│   ├── schemas/              # Pydantic models for validation & serialization
+│   ├── services/             # Business logic & orchestration layer
+│   ├── utils/                # Helpers, exceptions, logging
+│   ├── dependencies/         # FastAPI DI: auth, DB sessions, permissions
+│   └── main.py               # App factory, middleware, router registration
+├── tests/
+│   ├── unit/                 # Isolated unit tests
+│   ├── integration/          # Service & repository integration tests
+│   ├── api/                  # End-to-end API tests
+│   ├── fixtures/             # Test data factories & mocks
+│   └── conftest.py           # Pytest configuration & shared fixtures
+├── Dockerfile                # Production container build
+├── compose.yaml              # Multi-service orchestration (API + MongoDB)
+├── .env.example              # Environment variable template
+├── pyproject.toml            # Dependencies & tool configuration
+└── README.md                 # This file
 ```
 
-## 📁 Directory Overview
+---
 
-### `/app` - Application Source Code
+## 🚀 Getting Started
 
-- **`main.py`** - FastAPI application initialization, middleware setup, and route inclusion
-- **`routes/`** - API endpoint definitions and route handlers
-  - Organizes endpoints by domain/feature
-  - Handles HTTP requests and responses
-  - Minimal business logic (delegates to services)
+### Prerequisites
 
-- **`core/`** - Core application configuration
-  - Settings management (environment variables)
-  - Database configuration
-  - Security setup
-  - Application constants
+- Python ≥3.14
+- [uv](https://github.com/astral-sh/uv) (recommended) or pip
+- Docker & Docker Compose (for containerized development)
+- MongoDB instance (local or remote)
 
-- **`repositories/`** - Encapsulates all database queries and interactions
-  - Provides standard CRUD operations for each entity
-  - Handles complex queries, filtering, and pagination
-  - Creates clean separation between business and data layers
+### 1. Clone & Setup Environment
 
-- **`schemas/`** - Pydantic schemas
-  - Request/response models
-  - Data validation
-  - Serialization/deserialization
-  - Separate from database models
+```bash
+git clone <your-repo>
+cd your-project
 
-- **`services/`** - Business logic layer
-  - Core application logic
-  - Data processing and transformations
-  - External API integrations
-  - Database operations
+# Copy environment template
+cp .env.example .env
 
-- **`utils/`** - Utility functions
-  - Helper functions
-  - Common utilities
-  - Custom exceptions
-  - Logging configuration
+# Edit .env with your configuration:
+# - DATABASE_URL=mongodb://localhost:27017/your_db
+# - SECRET_KEY=your-jwt-secret
+# - ACCESS_TOKEN_EXPIRE_MINUTES=30
+```
 
-- **`dependencies/`** - FastAPI dependencies
-  - Dependency injection setup
-  - Authentication dependencies
-  - Database session management
-  - Custom dependency providers
+### 2. Install Dependencies
 
-### `/tests` - Test Suite
+```bash
+# Recommended: using uv (fast, modern Python package manager)
+uv sync
 
-- Unit tests, integration tests, and API tests
-- Test fixtures and utilities
-- Organized to mirror the application structure
+# Alternative: using pip
+pip install -e .
+```
 
-### Configuration Files
+### 3. Run Locally
 
-- **`Dockerfile`** - Containerization configuration
-- **`docker-compose.yml`** - Multi-service Docker setup (API, database, etc.)
-- **`.env`** - Environment variables (database URLs, secrets, etc.)
-- **`pyproject.toml`** - Python package dependencies
+```bash
+# Start development server with auto-reload
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
 
+✅ Server running at: `http://localhost:8000`
 
-### Local Development
+---
 
-1. **Set up environment variables**
-   ```bash
-   cp .env.example .env
-   # Edit .env with your configuration
-   ```
+## 🐳 Docker Development
 
-2. **Install dependencies**
-   ```bash
-   uv sync
-   ```
+```bash
+# Build and start all services
+docker compose up --build
 
-3. **Run the application**
-   ```bash
-   uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-   ```
+# Run in detached mode
+docker compose up -d
 
-### Docker Development
+# View logs
+docker compose logs -f
 
-1. **Build and run with Docker Compose**
-   ```bash
-   docker compose up --build
-   ```
+# Stop services
+docker compose down
+```
 
-2. **Access the application**
-   - API: http://localhost:8000
-   - API Documentation: http://localhost:8000/docs
-   - Alternative Docs: http://localhost:8000/redoc
+**Access Points:**
+- 🌐 API: `http://localhost:8000`
+- 📚 Swagger UI: `http://localhost:8000/docs`
+- 📖 ReDoc: `http://localhost:8000/redoc`
+- 🔍 Health Check: `http://localhost:8000/health`
 
-## 🏗️ Architecture Principles
-
-- **Separation of Concerns**: Clear separation between routes, business logic, and data access
-- **Dependency Injection**: Clean dependency management using FastAPI's DI system
-- **Type Safety**: Comprehensive type hints and Pydantic validation
-- **Testing**: Easy-to-test components with clear boundaries
-- **Scalability**: Modular structure supporting feature-based development
+---
 
 ## 📚 API Documentation
 
-Once the application is running, access the automatic interactive API documentation:
+FastAPI automatically generates interactive API docs:
 
-- **Swagger UI**: `/docs`
-- **ReDoc**: `/redoc`
+| Interface | URL | Description |
+|-----------|-----|-------------|
+| **Swagger UI** | `/docs` | Interactive testing with request/response examples |
+| **ReDoc** | `/redoc` | Clean, readable API reference documentation |
+| **OpenAPI Schema** | `/openapi.json` | Machine-readable API specification |
+
+---
 
 ## 🧪 Testing
 
-Run the test suite:
+Run the comprehensive test suite:
 
 ```bash
 # Run all tests
 pytest
 
-# Run with coverage
-pytest --cov=app
+# Run with coverage report
+pytest --cov=app --cov-report=html
 
-# Run specific test module
-pytest tests/<test_module>.py
+# Run specific test file
+pytest tests/api/test_users.py
+
+# Run async tests with verbose output
+pytest -v --asyncio-mode=auto
+
+# Run tests inside Docker
+docker compose run --rm api pytest
 ```
 
+**Test Structure:**
+- `tests/unit/` – Isolated logic tests (services, utils)
+- `tests/integration/` – Repository & service layer tests
+- `tests/api/` – End-to-end HTTP endpoint tests
+- `tests/fixtures/` – Factory factories, mock data, and reusable test utilities
 
-## 🧹 Linting & Code Style
+---
 
-This project enforces strict code quality standards using **[Ruff](https://github.com/astral-sh/ruff)** — a blazing-fast Python linter and formatter that replaces Flake8, isort, Black, and more.
+## 🧹 Code Quality & Linting
 
-### 📋 Enforcement Rules
+This project uses **Ruff** – a blazing-fast Python linter and formatter that replaces Flake8, isort, Black, pyupgrade, and more.
 
-| Category | Tools Replaced | What We Enforce |
-|----------|---------------|-----------------|
-| **Code Quality** | Flake8, Pyflakes | Real bugs, undefined variables, dead code |
-| **Import Sorting** | isort | Consistent, organized imports |
-| **Code Formatting** | Black | Auto-formatting with Black-compatible style |
-| **Modern Python** | pyupgrade | Use modern syntax (f-strings, pathlib) |
-| **Complexity** | mccabe | Maximum cyclomatic complexity of 10 |
-| **Naming** | pep8-naming | Consistent naming conventions |
-| **Best Practices** | flake8-bugbear, flake8-simplify | Prevent anti-patterns, simplify logic |
-
-### 🔧 Local Development
+### Quick Commands
 
 ```bash
-# Install Ruff
-pip install ruff
-
-# Run linter
-ruff check .
-
-# Auto-fix issues (safe fixes only)
+# Check for issues (with auto-fix)
 ruff check . --fix
 
-# Format code
+# Format code (Black-compatible)
 ruff format .
 
-# Run all checks (CI equivalent)
+# Run full quality check (CI mode)
 ruff check . && ruff format . --check
 ```
+
+### Enforced Rules
+
+| Category | Rules | Purpose |
+|----------|-------|---------|
+| **Code Quality** | `E`, `W`, `F` | Catch bugs, undefined vars, syntax errors |
+| **Imports** | `I` | Consistent, sorted imports (isort-compatible) |
+| **Best Practices** | `B`, `C4`, `SIM`, `RET` | Prevent anti-patterns, simplify logic |
+| **Modern Python** | `UP` | Encourage f-strings, pathlib, modern syntax |
+| **Naming** | `N` | PEP 8 compliant naming conventions |
+| **Complexity** | ` mccabe ≤10` | Maintain readable, testable functions |
+| **Ruff-Specific** | `RUF` | Additional optimizations & improvements |
+
+*See `pyproject.toml` for full configuration and per-file overrides.*
+
+---
+
+## 🔐 Security Highlights
+
+- ✅ Passwords hashed with **bcrypt** via Passlib
+- ✅ JWT tokens with configurable expiration & refresh logic
+- ✅ Environment-based secrets management (no hardcoded credentials)
+- ✅ CORS, rate limiting, and input validation ready for production
+- ✅ Dependency injection for secure, testable authentication flows
+
+---
+
+## 🏗️ Architecture Principles
+
+1. **Separation of Concerns**: Routes handle HTTP; services handle logic; repositories handle data.
+2. **Dependency Injection**: Leverage FastAPI's DI for clean, testable components.
+3. **Type-First Development**: Full type hints + Pydantic validation at boundaries.
+4. **Testability**: Each layer is independently testable with clear interfaces.
+5. **Scalability**: Modular, feature-based structure supports team growth and microservice evolution.
+
+---
+
+## 🤝 Contributing
+
+1. Fork the repository
+2. Create a feature branch: `git checkout -b feat/your-feature`
+3. Commit changes: `git commit -m 'feat: add your feature'`
+4. Run checks: `ruff check . && ruff format . --check && pytest`
+5. Push and open a Pull Request
+
+---
+
+> 💡 **Pro Tip**: Use `http://localhost:8000/docs` during development to explore endpoints, test requests, and view response schemas in real-time.
+
+*Built with ❤️ using FastAPI and modern Python practices.*

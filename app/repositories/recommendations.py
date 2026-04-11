@@ -13,7 +13,6 @@ from .base import Repository
 class RecommendationRepository(Repository):
     """
     Repository for recommendations collection.
-
     Stores personalized course recommendations for users.
     """
 

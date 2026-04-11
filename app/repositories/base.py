@@ -6,17 +6,15 @@ import logging
 import uuid
 from abc import ABC
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import (
-    Any,
-    Generic,
-    TypeVar,
-)
+from typing import Any, Generic, TypeVar
 
 import pymongo
 from bson import errors as bson_errors
-from pymongo import database, results
+from pymongo import results
+from pymongo.asynchronous.collection import AsyncCollection
+from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import (
     AutoReconnect,
     BulkWriteError,
@@ -41,21 +39,19 @@ from .utils import retry_on_connection_failure, validate_object_id
 # Type variables for generic repository
 T = TypeVar("T")  # Entity type
 ID = TypeVar("ID")  # ID type (ObjectId, str, etc.)
-
 logger = logging.getLogger(__name__)
 
 
 class Repository(ABC, Generic[T, ID]):
     """
     Abstract base repository with common database operations.
-
     This class provides a foundation for all collection-specific repositories
     with built-in error handling, logging, and connection management.
     """
 
     def __init__(
         self,
-        db: database.Database,
+        db: AsyncDatabase,
         collection_name: str,
         entity_class: Callable | None = None,
         enable_audit: bool = True,
@@ -69,9 +65,9 @@ class Repository(ABC, Generic[T, ID]):
             entity_class: Optional class for document mapping
             enable_audit: Enable automatic audit field management
         """
-        self.db = db
+        self.db: AsyncDatabase = db
         self.collection_name = collection_name
-        self.collection = db[collection_name]
+        self.collection: AsyncCollection = db[collection_name]
         self.entity_class = entity_class
         self.enable_audit = enable_audit
         self.logger = logging.getLogger(f"{__name__}.{collection_name}")
@@ -79,8 +75,8 @@ class Repository(ABC, Generic[T, ID]):
         # Cache indexes for validation
         self._indexes = None
 
-    @contextmanager
-    def _handle_operation(self, operation: str, **context):
+    @asynccontextmanager
+    async def _handle_operation(self, operation: str, **context):
         """
         Context manager for consistent error handling across operations.
 
@@ -122,7 +118,6 @@ class Repository(ABC, Generic[T, ID]):
                 operation=operation,
                 details=context,
             ) from e
-
         except bson_errors.InvalidId as e:
             self.logger.error(f"Invalid ObjectId in {operation}: {e}", exc_info=True)
             raise ValidationError(
@@ -219,11 +214,11 @@ class Repository(ABC, Generic[T, ID]):
         Returns:
             Entity or None if not found
         """
-        with self._handle_operation("find_by_id", id=id):
+        async with self._handle_operation("find_by_id", id=id):
             object_id = validate_object_id(id)
 
             self.logger.debug(f"Finding document by ID: {id}")
-            document = self.collection.find_one({"_id": object_id})
+            document = await self.collection.find_one({"_id": object_id})
 
             if document:
                 self.logger.debug(f"Found document with ID: {id}")
@@ -243,9 +238,9 @@ class Repository(ABC, Generic[T, ID]):
         Returns:
             Entity or None if not found
         """
-        with self._handle_operation("find_one", filter=filter):
+        async with self._handle_operation("find_one", filter=filter):
             self.logger.debug(f"Finding one document with filter: {filter}")
-            document = self.collection.find_one(filter)
+            document = await self.collection.find_one(filter)
             return self._to_entity(document)
 
     @retry_on_connection_failure(max_retries=3)
@@ -270,7 +265,7 @@ class Repository(ABC, Generic[T, ID]):
         Returns:
             List of entities
         """
-        with self._handle_operation("find_many", filter=filter):
+        async with self._handle_operation("find_many", filter=filter):
             self.logger.debug(
                 f"Finding documents with filter: {filter}, "
                 f"sort={sort}, limit={limit}, skip={skip}"
@@ -285,7 +280,7 @@ class Repository(ABC, Generic[T, ID]):
             if limit:
                 cursor = cursor.limit(limit)
 
-            documents = list(cursor)
+            documents = await cursor.to_list(None)
             self.logger.debug(f"Found {len(documents)} documents")
 
             return [self._to_entity(doc) for doc in documents]
@@ -311,11 +306,11 @@ class Repository(ABC, Generic[T, ID]):
         Returns:
             ID of inserted document
         """
-        with self._handle_operation("insert_one", document=document):
+        async with self._handle_operation("insert_one", document=document):
             prepared = self._prepare_document(document, is_update=False)
 
             self.logger.debug(f"Inserting document: {prepared.get('_id')}")
-            result = self.collection.insert_one(prepared)
+            result = await self.collection.insert_one(prepared)
 
             self.logger.info(f"Inserted document with ID: {result.inserted_id}")
             return result.inserted_id  # type: ignore
@@ -334,13 +329,13 @@ class Repository(ABC, Generic[T, ID]):
         Returns:
             List of inserted IDs
         """
-        with self._handle_operation("insert_many", count=len(documents)):
+        async with self._handle_operation("insert_many", count=len(documents)):
             prepared = [
                 self._prepare_document(doc, is_update=False) for doc in documents
             ]
 
             self.logger.debug(f"Inserting {len(prepared)} documents")
-            result = self.collection.insert_many(prepared, ordered=ordered)
+            result = await self.collection.insert_many(prepared, ordered=ordered)
 
             self.logger.info(f"Inserted {len(result.inserted_ids)} documents")
             return result.inserted_ids  # type: ignore
@@ -358,9 +353,9 @@ class Repository(ABC, Generic[T, ID]):
             upsert: Create document if it doesn't exist
 
         Returns:
-            Tuple of (modified, upserted_id)
+            Tuple of (is_modified, upserted_id)
         """
-        with self._handle_operation("update_one", filter=filter):
+        async with self._handle_operation("update_one", filter=filter):
             # Add audit fields for update
             if self.enable_audit:
                 if "$set" in update:
@@ -375,7 +370,7 @@ class Repository(ABC, Generic[T, ID]):
                         update["$set"] = audit_update
 
             self.logger.debug(f"Updating document with filter: {filter}")
-            result = self.collection.update_one(filter, update, upsert=upsert)
+            result = await self.collection.update_one(filter, update, upsert=upsert)
 
             if result.modified_count:
                 self.logger.info(f"Updated {result.modified_count} document(s)")
@@ -396,9 +391,9 @@ class Repository(ABC, Generic[T, ID]):
         Returns:
             Number of documents modified
         """
-        with self._handle_operation("update_many", filter=filter):
+        async with self._handle_operation("update_many", filter=filter):
             self.logger.debug(f"Updating documents with filter: {filter}")
-            result = self.collection.update_many(filter, update)
+            result = await self.collection.update_many(filter, update)
 
             self.logger.info(f"Updated {result.modified_count} document(s)")
             return result.modified_count
@@ -414,9 +409,9 @@ class Repository(ABC, Generic[T, ID]):
         Returns:
             True if document was deleted
         """
-        with self._handle_operation("delete_one", filter=filter):
+        async with self._handle_operation("delete_one", filter=filter):
             self.logger.debug(f"Deleting document with filter: {filter}")
-            result = self.collection.delete_one(filter)
+            result = await self.collection.delete_one(filter)
 
             if result.deleted_count:
                 self.logger.info(f"Deleted {result.deleted_count} document(s)")
@@ -434,9 +429,9 @@ class Repository(ABC, Generic[T, ID]):
         Returns:
             Number of documents deleted
         """
-        with self._handle_operation("delete_many", filter=filter):
+        async with self._handle_operation("delete_many", filter=filter):
             self.logger.debug(f"Deleting documents with filter: {filter}")
-            result = self.collection.delete_many(filter)
+            result = await self.collection.delete_many(filter)
 
             self.logger.info(f"Deleted {result.deleted_count} document(s)")
             return result.deleted_count
@@ -466,9 +461,9 @@ class Repository(ABC, Generic[T, ID]):
         Returns:
             Number of documents
         """
-        with self._handle_operation("count", filter=filter):
+        async with self._handle_operation("count", filter=filter):
             filter = filter or {}
-            count = self.collection.count_documents(filter)
+            count = await self.collection.count_documents(filter)
             self.logger.debug(f"Count for filter {filter}: {count}")
             return count
 
@@ -483,9 +478,9 @@ class Repository(ABC, Generic[T, ID]):
         Returns:
             True if at least one document exists
         """
-        with self._handle_operation("exists", filter=filter):
+        async with self._handle_operation("exists", filter=filter):
             # Optimized: find one with just _id projection
-            doc = self.collection.find_one(filter, {"_id": 1})
+            doc = await self.collection.find_one(filter, {"_id": 1})
             return doc is not None
 
     # ==================== Aggregation Operations ====================
@@ -501,9 +496,10 @@ class Repository(ABC, Generic[T, ID]):
         Returns:
             Aggregation results
         """
-        with self._handle_operation("aggregate", pipeline=pipeline):
+        async with self._handle_operation("aggregate", pipeline=pipeline):
             self.logger.debug("Executing aggregation pipeline")
-            result = list(self.collection.aggregate(pipeline))
+            cursor = await self.collection.aggregate(pipeline)
+            result = await cursor.to_list(None)
             self.logger.debug(f"Aggregation returned {len(result)} results")
             return result
 
@@ -523,11 +519,11 @@ class Repository(ABC, Generic[T, ID]):
         Returns:
             BulkWriteResult
         """
-        with self._handle_operation("bulk_write", count=len(operations)):
+        async with self._handle_operation("bulk_write", count=len(operations)):
             self.logger.debug(f"Executing {len(operations)} bulk operations")
 
             try:
-                result = self.collection.bulk_write(operations, ordered=ordered)
+                result = await self.collection.bulk_write(operations, ordered=ordered)
                 self.logger.info(
                     f"Bulk write completed: "
                     f"inserted={result.inserted_count}, "
@@ -555,18 +551,18 @@ class Repository(ABC, Generic[T, ID]):
 
     async def ensure_index(self, keys, **kwargs):
         """Ensure an index exists."""
-        with self._handle_operation("ensure_index"):
-            return self.collection.create_index(keys, **kwargs)
+        async with self._handle_operation("ensure_index"):
+            return await self.collection.create_index(keys, **kwargs)
 
     async def list_indexes(self):
         """List all indexes in the collection."""
-        with self._handle_operation("list_indexes"):
-            return list(self.collection.list_indexes())
+        async with self._handle_operation("list_indexes"):
+            return await self.collection.list_indexes().to_list(None)
 
     # ==================== Transaction Support ====================
 
-    @contextmanager
-    def transaction(self, session=None):
+    @asynccontextmanager
+    async def transaction(self, session=None):
         """
         Context manager for transactions.
 
@@ -578,21 +574,22 @@ class Repository(ABC, Generic[T, ID]):
         """
         if session:
             # Use existing session
-            with session.start_transaction():
+            async with session.start_transaction():
                 yield session
         else:
             # Create new session and transaction
-            with self.db.client.start_session() as session, session.start_transaction():
-                try:
-                    yield session
-                except Exception as e:
-                    # Transaction will be aborted automatically
-                    self.logger.error(f"Transaction failed: {e}")
-                    raise TransactionError(
-                        "Transaction failed",
-                        original_error=e,
-                        collection=self.collection_name,
-                    ) from e
+            async with self.db.client.start_session() as session:
+                async with session.start_transaction():
+                    try:
+                        yield session
+                    except Exception as e:
+                        # Transaction will be aborted automatically
+                        self.logger.error(f"Transaction failed: {e}")
+                        raise TransactionError(
+                            "Transaction failed",
+                            original_error=e,
+                            collection=self.collection_name,
+                        ) from e
 
     # ==================== Cursor-based Pagination ====================
 
@@ -617,7 +614,7 @@ class Repository(ABC, Generic[T, ID]):
         Returns:
             Tuple of (items, next_last_id, next_last_sort_value)
         """
-        with self._handle_operation("find_paginated"):
+        async with self._handle_operation("find_paginated"):
             # Build pagination filter
             if last_id and last_sort_value is not None:
                 sort_field, sort_direction = sort[0]
@@ -649,8 +646,12 @@ class Repository(ABC, Generic[T, ID]):
                 combined_filter = filter
 
             # Execute query
-            cursor = self.collection.find(combined_filter).sort(sort).limit(limit)
-            items = list(cursor)
+            items = (
+                await self.collection.find(combined_filter)
+                .sort(sort)
+                .limit(limit)
+                .to_list(None)
+            )
 
             # Get next pagination values
             next_last_id = None
@@ -669,5 +670,5 @@ class Repository(ABC, Generic[T, ID]):
         self, field: str, filter: dict[str, Any] | None = None
     ) -> list[Any]:
         """Get distinct values for a field."""
-        with self._handle_operation("distinct", field=field):
-            return self.collection.distinct(field, filter or {})
+        async with self._handle_operation("distinct", field=field):
+            return await self.collection.distinct(field, filter or {})

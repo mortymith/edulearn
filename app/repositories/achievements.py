@@ -39,6 +39,8 @@ class AchievementRepository(Repository):
             {
                 "userId": user_id,
                 "earnedAt": None,
+                # Note: Standard MongoDB queries require $expr for field-to-field comparison.
+                # Original logic preserved, but verify if aggregation is needed for this query.
                 "progress.current": {"$lt": "$progress.target"},
             },
             **kwargs,

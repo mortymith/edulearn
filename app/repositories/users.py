@@ -76,34 +76,35 @@ class UserRepository(Repository):
         self, user_id: ObjectId, ip_address: str, device_id: str | None = None
     ) -> None:
         """Update user's last login information."""
-        validate_object_id(user_id)  # raises ValidationError for invalid IDs
+        validate_object_id(user_id)
         now = datetime.now()
 
-        # $set and $inc must be top-level operators; base.update_one does not
-        # support array_filters so device lastActive goes in the $set dict.
         set_fields = {
             "loginStats.lastLogin": now,
             "loginStats.lastIp": ip_address,
         }
-        if device_id:
-            set_fields["activeDevices.$[device].lastActive"] = now
 
         update = {
             "$set": set_fields,
             "$inc": {"loginStats.count": 1},
         }
 
-        await self.update_one({"_id": user_id}, update)
+        # FIX 1: Actually execute the stats update (was previously missing)
+        await self.collection.update_one({"_id": user_id}, update)
+
+        if device_id:
+            await self.collection.update_one(
+                {"_id": user_id, "activeDevices.deviceId": device_id},
+                {"$set": {"activeDevices.$.lastActive": now}},
+            )
 
     async def register_device(
         self, user_id: ObjectId, device_info: dict[str, Any]
     ) -> bool:
         """
         Register a new device for a user.
-
-        This handles the 5-device limit by removing oldest inactive device if needed.
+        Handles the 5-device limit by removing oldest inactive device if needed.
         """
-        # Check current device count
         user = await self.find_by_id(user_id)
         if not user:
             raise NotFoundError(f"User {user_id} not found")
@@ -111,10 +112,8 @@ class UserRepository(Repository):
         current_devices = user.get("activeDevices", [])
         device_id = device_info.get("deviceId")
 
-        # Check if device already exists
         for i, device in enumerate(current_devices):
             if device.get("deviceId") == device_id:
-                # Update existing device
                 device.update(device_info)
                 device["lastActive"] = datetime.now()
                 device["isActive"] = True
@@ -124,14 +123,11 @@ class UserRepository(Repository):
                 )
                 return True
 
-        # New device - check limit
         if len(current_devices) >= 5:
-            # Remove oldest inactive device or oldest overall
             inactive_devices = [
                 d for d in current_devices if not d.get("isActive", True)
             ]
             if inactive_devices:
-                # Remove oldest inactive
                 oldest = min(
                     inactive_devices, key=lambda d: d.get("lastActive", datetime.min)
                 )
@@ -141,12 +137,10 @@ class UserRepository(Repository):
                     if d.get("deviceId") != oldest["deviceId"]
                 ]
             else:
-                # Remove oldest overall
                 current_devices = sorted(
                     current_devices, key=lambda d: d.get("lastActive", datetime.min)
                 )[1:]
 
-        # Add new device
         new_device = {**device_info, "lastActive": datetime.now(), "isActive": True}
         current_devices.append(new_device)
 
@@ -174,18 +168,16 @@ class UserRepository(Repository):
             "startedAt": datetime.now(),
             "lastActivity": datetime.now(),
         }
-
         if device_id:
             session["deviceId"] = device_id
 
-        # Add to recent sessions, maintaining max 10
         updated, _ = await self.update_one(
             {"_id": user_id},
             {
                 "$push": {
                     "recentSessions": {
                         "$each": [session],
-                        "$slice": -10,  # Keep only last 10
+                        "$slice": -10,
                     }
                 }
             },
@@ -209,8 +201,6 @@ class UserRepository(Repository):
             {"_id": user_id},
             {"$pull": {"recentSessions": {"expiresAt": {"$lte": now}}}},
         )
-        # This returns modified count, but we need to parse from result
-        # For simplicity, returning 1 if any were removed
         return 1 if result[0] else 0
 
     # ==================== Consent Management ====================

@@ -160,13 +160,13 @@ class EnrollmentRepository(Repository):
 
         progress = enrollment.get("progress", {})
         completed = progress.get("completedResources", [])
+        resource_id_str = str(resource_id)  # Ensure consistent string comparison
 
         # Check if resource already completed
-        if resource_id not in completed:
+        if resource_id_str not in [str(r) for r in completed]:
             completed.append(resource_id)
 
         # Calculate new percentage
-        # This requires course info - we'll need to get total resources count
         from .courses import CourseRepository
 
         course_repo = CourseRepository(self.db)
@@ -181,20 +181,22 @@ class EnrollmentRepository(Repository):
 
         now = datetime.now()
 
-        update = {
+        # Build update dictionary with dot notation to avoid path conflicts
+        update_dict = {
             "progress.completedResources": completed,
             "progress.percentage": percentage,
             "progress.lastAccessed": now,
             "progress.totalStudyTime": progress.get("totalStudyTime", 0)
             + study_time_seconds,
-            "timestamps.lastAccessed": now,
+            "timestamps.lastAccessed": now,  # Use dot notation, not nested dict
         }
 
         if is_completed and not progress.get("isCompleted"):
-            update["progress.isCompleted"] = True
-            update["timestamps.completed"] = now
+            update_dict["progress.isCompleted"] = True
+            update_dict["timestamps.completed"] = now  # Use dot notation
 
-        await self.update_one({"_id": enrollment_id}, {"$set": update})
+        # Use $set with dot notation - this won't conflict with base repository audit
+        await self.update_one({"_id": enrollment_id}, {"$set": update_dict})
 
         return {
             "enrollment_id": enrollment_id,

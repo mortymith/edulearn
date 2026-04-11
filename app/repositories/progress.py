@@ -13,7 +13,6 @@ from .base import Repository
 class ProgressBucketRepository(Repository):
     """
     Repository for progress_buckets time-series collection.
-
     This collection tracks granular progress events over time for analytics.
     """
 

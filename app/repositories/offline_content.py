@@ -13,7 +13,6 @@ from .base import Repository
 class OfflineContentRepository(Repository):
     """
     Repository for offline_content collection.
-
     Tracks content downloaded by users for offline access.
     """
 

@@ -13,7 +13,6 @@ from .base import Repository
 class AIInteractionRepository(Repository):
     """
     Repository for ai_interactions_ts time-series collection.
-
     Tracks all AI assistant interactions for analytics and improvement.
     """
 
@@ -21,6 +20,33 @@ class AIInteractionRepository(Repository):
         super().__init__(db, "ai_interactions_ts", enable_audit=False)
 
     # ==================== Insert Methods ====================
+
+    async def add_feedback(
+        self, interaction_id: ObjectId, rating: int, feedback_text: str | None = None
+    ) -> bool:
+        """
+        Add user feedback to an interaction.
+
+        Since time-series collections don't support update_one, we insert
+        a feedback document into a separate collection.
+        """
+        # Insert into a separate feedback collection
+        feedback_collection = self.db["ai_feedback"]
+
+        feedback_doc = {
+            "interactionId": interaction_id,
+            "rating": rating,
+            "text": feedback_text,
+            "timestamp": datetime.now(),
+            "createdAt": datetime.now(),
+        }
+
+        try:
+            result = await feedback_collection.insert_one(feedback_doc)
+            return result.inserted_id is not None
+        except Exception as e:
+            self.logger.error(f"Failed to add feedback: {e}")
+            return False
 
     async def track_interaction(
         self,
@@ -231,6 +257,36 @@ class AIInteractionRepository(Repository):
             "avg_rating": r.get("avg_rating", 0),
             "rating_breakdown": rating_breakdown,
         }
+
+    async def get_interaction_with_feedback(
+        self, interaction_id: ObjectId
+    ) -> dict | None:
+        """
+        Get interaction with its feedback from the separate collection.
+
+        Args:
+            interaction_id: The ID of the interaction to retrieve
+
+        Returns:
+            Interaction document with feedback field added, or None if not found
+        """
+        # Get the interaction
+        interaction = await self.find_by_id(interaction_id)
+        if not interaction:
+            return None
+
+        # Get feedback if exists
+        feedback_collection = self.db["ai_feedback"]
+        feedback = await feedback_collection.find_one({"interactionId": interaction_id})
+
+        if feedback:
+            interaction["feedback"] = {
+                "rating": feedback.get("rating"),
+                "text": feedback.get("text"),
+                "timestamp": feedback.get("timestamp"),
+            }
+
+        return interaction
 
     # ==================== Cost Analysis ====================
 

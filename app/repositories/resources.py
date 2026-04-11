@@ -1,16 +1,19 @@
+"""
+Resource repository for managing educational content.
+"""
+
 from datetime import datetime
 from typing import Any
 
 from bson import ObjectId
 
-from app.repositories.base import Repository
-from app.repositories.errors import NotFoundError, ValidationError
+from .base import Repository
+from .errors import NotFoundError, ValidationError
 
 
 class ResourceRepository(Repository):
     """
     Repository for resources collection.
-
     Handles all content types with specialized methods for each resource type.
     """
 
@@ -639,8 +642,7 @@ class ResourceRepository(Repository):
         update = {}
         for op in operations:
             update.update(op)
-
-        return await self.update_many({"_id": {"$in": resource_ids}}, {"$set": update})
+        return await self.update_many({"_id": {"$in": resource_ids}}, update)
 
     async def bulk_publish(self, resource_ids: list[ObjectId]) -> int:
         """Publish multiple resources at once."""

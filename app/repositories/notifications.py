@@ -19,7 +19,6 @@ class NotificationRepository(Repository):
         super().__init__(db, "notifications")
 
     # ==================== Create Methods ====================
-
     async def create_notification(
         self,
         user_id: ObjectId,
@@ -114,7 +113,10 @@ class NotificationRepository(Repository):
         threshold = now + timedelta(days=days_threshold)
 
         return await self.find_many(
-            {"expiresAt": {"$gte": now, "$lte": threshold}, "status.read": False},
+            {
+                "expiresAt": {"$gte": now, "$lte": threshold},
+                "status.read": False,
+            },
             limit=limit,
         )
 
@@ -129,7 +131,8 @@ class NotificationRepository(Repository):
             filter["userId"] = user_id
 
         updated, _ = await self.update_one(
-            filter, {"$set": {"status.read": True, "status.readAt": datetime.now()}}
+            filter,
+            {"$set": {"status.read": True, "status.readAt": datetime.now()}},
         )
         return updated
 

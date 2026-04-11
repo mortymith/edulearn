@@ -1,20 +1,31 @@
 [project]
 name = "backend"
 version = "0.1.0"
-description = "Add your description here"
+description = "FastAPI backend with MongoDB and comprehensive testing"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
-    "factory-boy>=3.3.3",
-    "faker>=40.8.0",
-    "fastapi[standard]>=0.135.1",
-    "mongomock>=4.3.0",
-    "pymongo>=4.16.0",
-    "pytest>=9.0.2",
-    "pytest-asyncio>=1.3.0",
-    "pytest-cov>=7.0.0",
-    "pytest-mock>=3.15.1",
-    "ruff>=0.15.7",
+    # --- Core Web Framework ---
+    "fastapi[standard]>=0.135.1",  # Web framework and ASGI server
+    "python-multipart>=0.0.22",    # Support for form parsing and file uploads
+    # --- Database (MongoDB) ---
+    "pymongo>=4.16.0",             # Sync driver for MongoDB
+    "motor>=3.7.1",                # Async driver for MongoDB (Motor)
+    # --- Security & Authentication ---
+    "argon2-cffi>=23.1.0",         # Password hashing backend
+    "pyjwt>=2.12.1",               # JWT token generation and verification
+    # --- Testing & Coverage ---
+    "pytest>=9.0.2",               # Primary testing framework
+    "pytest-asyncio>=1.3.0",       # Support for async test functions
+    "pytest-cov>=7.0.0",           # Code coverage reporting
+    "pytest-mock>=3.15.1",         # Mocking utilities for pytest
+    # --- Mocking & Data Generation ---
+    "mongomock>=4.3.0",            # In-memory MongoDB for unit tests
+    "faker>=40.8.0",               # Generates random dummy data (names, emails)
+    "factory-boy>=3.3.3",          # Tool for creating complex test objects/fixtures
+    # --- Linting & Formatting ---
+    "ruff>=0.15.7",                # Fast linter and formatter
+    
 ]
 
 [tool.setuptools.packages.find]
@@ -80,6 +91,7 @@ ignore = [
     "E501",   # line too long (handled by formatter)
     "B008",   # function call in default args (often intentional)
     "N818",   # exception naming flexibility
+    "SIM117", # multiple-with-statements 
 ]
 
 # Allow underscore-prefixed unused variables
