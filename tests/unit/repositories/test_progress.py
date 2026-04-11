@@ -1,6 +1,5 @@
 """
 Unit tests for ProgressBucketRepository.
-
 Tests all time-series progress tracking operations including
 event insertion, aggregation queries, learning streaks,
 and engagement analytics.
@@ -9,14 +8,12 @@ Test classes
 ────────────
 TestProgressTracking            - track_progress, track_batch_progress
 TestProgressQueries             - get_user_progress_over_time,
-                                  get_course_engagement,
-                                  get_resource_analytics
+                                  get_course_engagement, get_resource_analytics
 TestLearningStreaks             - get_user_learning_streak
 TestEngagementHeatmap           - get_engagement_heatmap
 TestAverageCompletionTime       - get_average_completion_time
 TestCleanup                     - cleanup_old_data
-TestDocumentStructure           - field presence, metadata sub-doc,
-                                  timestamp types
+TestDocumentStructure           - field presence, metadata sub-doc, timestamp types
 TestQueryFilters                - filter construction for every query method
 TestAnalyticsPipelines          - pipeline stage assertions
 TestEdgeCases                   - empty batch, missing resource, zero weeks
@@ -24,7 +21,7 @@ TestFactoryVariants             - parametrized coverage of all factory classes
 """
 
 from datetime import datetime, timedelta
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from app.repositories.progress import ProgressBucketRepository
@@ -38,14 +35,50 @@ from tests.factories.progress_factory import (
 )
 
 
-# ──────────────────────────────────────────────────────────────────────────────
+# ==============================================================================
 # Fixtures
-# ──────────────────────────────────────────────────────────────────────────────
+# ==============================================================================
 @pytest.fixture
-def progress_repository(mock_db, mock_collection):
+def mock_collection():
+    """Create a mock collection with async-compatible methods."""
+    coll = AsyncMock()
+
+    # Properly async methods
+    coll.insert_one = AsyncMock()
+    coll.insert_one.return_value = Mock(inserted_id=ObjectId())
+    coll.insert_many = AsyncMock()
+    coll.insert_many.return_value = Mock(inserted_ids=[ObjectId()])
+    coll.delete_many = AsyncMock()
+    coll.delete_many.return_value = Mock(deleted_count=0)
+
+    # find() is synchronous in async driver, returns cursor.
+    mock_find_cursor = Mock()
+    mock_find_cursor.to_list = AsyncMock(return_value=[])
+    mock_find_cursor.sort = Mock(return_value=mock_find_cursor)
+    mock_find_cursor.skip = Mock(return_value=mock_find_cursor)
+    mock_find_cursor.limit = Mock(return_value=mock_find_cursor)
+    coll.find = Mock(return_value=mock_find_cursor)
+
+    # aggregate() is asynchronous in async driver, returns cursor.
+    mock_agg_cursor = Mock()
+    mock_agg_cursor.to_list = AsyncMock(return_value=[])
+    coll.aggregate = AsyncMock(return_value=mock_agg_cursor)
+
+    return coll
+
+
+@pytest.fixture
+def mock_db(mock_collection):
+    """Create a mock database that returns the mock collection."""
+    db = AsyncMock()
+    db.__getitem__.return_value = mock_collection
+    return db
+
+
+@pytest.fixture
+def progress_repository(mock_db):
     """Create a ProgressBucketRepository instance."""
     repo = ProgressBucketRepository(mock_db)
-    repo.collection = mock_collection
     return repo
 
 
@@ -67,45 +100,6 @@ def sample_progress_event():
     )
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Helpers
-# ──────────────────────────────────────────────────────────────────────────────
-
-
-def _cursor(*docs):
-    """
-    Return a synchronous cursor mock that supports sort/limit/skip chaining
-    and is consumable by list().
-    """
-    cursor = Mock()
-    cursor.sort.return_value = cursor
-    cursor.limit.return_value = cursor
-    cursor.skip.return_value = cursor
-    cursor.__iter__ = Mock(return_value=iter(list(docs)))
-    return cursor
-
-
-def _insert_mock(inserted_id=None):
-    """Return a mock pymongo InsertOneResult."""
-    result = Mock()
-    result.inserted_id = inserted_id or ObjectId()
-    return result
-
-
-def _insert_many_mock(inserted_ids=None):
-    """Return a mock pymongo InsertManyResult."""
-    result = Mock()
-    result.inserted_ids = inserted_ids or [ObjectId()]
-    return result
-
-
-def _delete_mock(deleted_count=0):
-    """Return a mock pymongo DeleteResult."""
-    result = Mock()
-    result.deleted_count = deleted_count
-    return result
-
-
 def _make_event(**kwargs):
     """Build a progress event dict with a pre-assigned _id."""
     doc = ProgressBucketFactory.build(**kwargs)
@@ -113,25 +107,9 @@ def _make_event(**kwargs):
     return doc
 
 
-def _daily_activity_oldest_first(today, day_offsets):
-    """
-    Build a daily_activity list in ascending date order (oldest first),
-    matching the $sort: {"_id": 1} that the repo's streak pipeline emits.
-
-    day_offsets is a list of ints where 0=today, 1=yesterday, etc.
-    They are sorted ascending so the oldest day is first.
-    """
-    return [
-        {"_id": (today - timedelta(days=offset)).strftime("%Y-%m-%d"), "events": 1}
-        for offset in sorted(day_offsets, reverse=True)
-    ]
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestProgressTracking
-# ──────────────────────────────────────────────────────────────────────────────
-
-
+# ==============================================================================
+# Test Classes
+# ==============================================================================
 class TestProgressTracking:
     """Tests for progress event tracking."""
 
@@ -147,7 +125,7 @@ class TestProgressTracking:
         metadata = {"page": 5}
 
         inserted_id = ObjectId()
-        mock_collection.insert_one.return_value = _insert_mock(inserted_id)
+        mock_collection.insert_one.return_value = Mock(inserted_id=inserted_id)
 
         result = await progress_repository.track_progress(
             user_id, enrollment_id, course_id, resource_id, event_type, value, metadata
@@ -169,7 +147,7 @@ class TestProgressTracking:
         self, progress_repository, mock_collection
     ):
         """Test that the tracked document contains a datetime timestamp."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await progress_repository.track_progress(
             ObjectId(), ObjectId(), ObjectId(), None, "view", 1.0
@@ -183,7 +161,7 @@ class TestProgressTracking:
         self, progress_repository, mock_collection
     ):
         """Test tracking progress without resource ID."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await progress_repository.track_progress(
             ObjectId(), ObjectId(), ObjectId(), None, "course_view", 1.0
@@ -197,7 +175,7 @@ class TestProgressTracking:
         self, progress_repository, mock_collection
     ):
         """Test that omitting metadata stores an empty dict in data."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await progress_repository.track_progress(
             ObjectId(), ObjectId(), ObjectId(), None, "view", 1.0, None
@@ -227,7 +205,7 @@ class TestProgressTracking:
         ]
 
         inserted_ids = [ObjectId(), ObjectId()]
-        mock_collection.insert_many.return_value = _insert_many_mock(inserted_ids)
+        mock_collection.insert_many.return_value = Mock(inserted_ids=inserted_ids)
 
         results = await progress_repository.track_batch_progress(events)
 
@@ -259,7 +237,7 @@ class TestProgressTracking:
                 "value": 1,
             },
         ]
-        mock_collection.insert_many.return_value = _insert_many_mock([ObjectId()])
+        mock_collection.insert_many.return_value = Mock(inserted_ids=[ObjectId()])
 
         await progress_repository.track_batch_progress(events)
 
@@ -282,7 +260,7 @@ class TestProgressTracking:
                 "value": 1,
             },
         ]
-        mock_collection.insert_many.return_value = _insert_many_mock([ObjectId()])
+        mock_collection.insert_many.return_value = Mock(inserted_ids=[ObjectId()])
 
         await progress_repository.track_batch_progress(events)
 
@@ -307,7 +285,7 @@ class TestProgressTracking:
         self, progress_repository, mock_collection, event_type
     ):
         """Test that all valid event types are stored verbatim."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await progress_repository.track_progress(
             ObjectId(), ObjectId(), ObjectId(), None, event_type, 1.0
@@ -315,11 +293,6 @@ class TestProgressTracking:
 
         called_doc = mock_collection.insert_one.call_args[0][0]
         assert called_doc["metadata"]["eventType"] == event_type
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestProgressQueries
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestProgressQueries:
@@ -331,7 +304,7 @@ class TestProgressQueries:
     ):
         """Test getting user progress over time."""
         user_id = sample_progress_event["metadata"]["userId"]
-        mock_collection.find.return_value = _cursor(sample_progress_event)
+        mock_collection.find.return_value.to_list.return_value = [sample_progress_event]
 
         results = await progress_repository.get_user_progress_over_time(user_id)
 
@@ -346,7 +319,7 @@ class TestProgressQueries:
         """Test getting user progress filtered by course."""
         user_id = sample_progress_event["metadata"]["userId"]
         course_id = sample_progress_event["metadata"]["courseId"]
-        mock_collection.find.return_value = _cursor(sample_progress_event)
+        mock_collection.find.return_value.to_list.return_value = [sample_progress_event]
 
         await progress_repository.get_user_progress_over_time(
             user_id, course_id=course_id
@@ -364,7 +337,7 @@ class TestProgressQueries:
         user_id = sample_progress_event["metadata"]["userId"]
         start_time = datetime.now() - timedelta(days=7)
         end_time = datetime.now()
-        mock_collection.find.return_value = _cursor(sample_progress_event)
+        mock_collection.find.return_value.to_list.return_value = [sample_progress_event]
 
         await progress_repository.get_user_progress_over_time(
             user_id, start_time=start_time, end_time=end_time
@@ -381,7 +354,7 @@ class TestProgressQueries:
         """Test that only $gte is set when only start_time is provided."""
         user_id = sample_progress_event["metadata"]["userId"]
         start_time = datetime.now() - timedelta(days=7)
-        mock_collection.find.return_value = _cursor(sample_progress_event)
+        mock_collection.find.return_value.to_list.return_value = [sample_progress_event]
 
         await progress_repository.get_user_progress_over_time(
             user_id, start_time=start_time
@@ -398,7 +371,7 @@ class TestProgressQueries:
         """Test filtering progress events by event types."""
         user_id = sample_progress_event["metadata"]["userId"]
         event_types = ["view", "completion"]
-        mock_collection.find.return_value = _cursor(sample_progress_event)
+        mock_collection.find.return_value.to_list.return_value = [sample_progress_event]
 
         await progress_repository.get_user_progress_over_time(
             user_id, event_types=event_types
@@ -413,7 +386,7 @@ class TestProgressQueries:
     ):
         """Test that no timestamp filter is added when no dates are provided."""
         user_id = sample_progress_event["metadata"]["userId"]
-        mock_collection.find.return_value = _cursor(sample_progress_event)
+        mock_collection.find.return_value.to_list.return_value = [sample_progress_event]
 
         await progress_repository.get_user_progress_over_time(user_id)
 
@@ -425,7 +398,7 @@ class TestProgressQueries:
         self, progress_repository, mock_collection
     ):
         """Test getting user progress with no events."""
-        mock_collection.find.return_value = _cursor()
+        mock_collection.find.return_value.to_list.return_value = []
 
         results = await progress_repository.get_user_progress_over_time(ObjectId())
 
@@ -447,7 +420,7 @@ class TestProgressQueries:
                 "event_breakdown": [],
             }
         ]
-        mock_collection.aggregate.return_value = _cursor(*expected_results)
+        mock_collection.aggregate.return_value.to_list.return_value = expected_results
 
         results = await progress_repository.get_course_engagement(
             course_id, start_time, end_time, bucket_size="day"
@@ -470,7 +443,7 @@ class TestProgressQueries:
         self, progress_repository, mock_collection, bucket_size, expected_format
     ):
         """Test that each bucket_size maps to the correct $dateToString format."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await progress_repository.get_course_engagement(
             ObjectId(),
@@ -490,7 +463,7 @@ class TestProgressQueries:
     ):
         """Test that the engagement pipeline match stage filters by courseId."""
         course_id = ObjectId()
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await progress_repository.get_course_engagement(
             course_id,
@@ -507,7 +480,7 @@ class TestProgressQueries:
         self, progress_repository, mock_collection
     ):
         """Test that the engagement pipeline sorts buckets ascending."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await progress_repository.get_course_engagement(
             ObjectId(),
@@ -532,7 +505,7 @@ class TestProgressQueries:
                 "avg_time_spent": 180.5,
             }
         ]
-        mock_collection.aggregate.return_value = _cursor(*expected_results)
+        mock_collection.aggregate.return_value.to_list.return_value = expected_results
 
         results = await progress_repository.get_resource_analytics(resource_id)
 
@@ -546,7 +519,7 @@ class TestProgressQueries:
         self, progress_repository, mock_collection
     ):
         """Test getting resource analytics with no data."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         results = await progress_repository.get_resource_analytics(ObjectId())
 
@@ -561,7 +534,7 @@ class TestProgressQueries:
     ):
         """Test that get_resource_analytics match stage filters by resourceId."""
         resource_id = ObjectId()
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await progress_repository.get_resource_analytics(resource_id)
 
@@ -577,7 +550,7 @@ class TestProgressQueries:
         resource_id = ObjectId()
         start_time = datetime.now() - timedelta(days=7)
         end_time = datetime.now()
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await progress_repository.get_resource_analytics(
             resource_id, start_time=start_time, end_time=end_time
@@ -587,11 +560,6 @@ class TestProgressQueries:
         match_stage = pipeline[0]["$match"]
         assert "$gte" in match_stage["timestamp"]
         assert "$lte" in match_stage["timestamp"]
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestEngagementHeatmap
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestEngagementHeatmap:
@@ -607,7 +575,7 @@ class TestEngagementHeatmap:
             {"_id": "2024-01-16", "count": 15},
             {"_id": "2024-01-17", "count": 8},
         ]
-        mock_collection.aggregate.return_value = _cursor(*expected_results)
+        mock_collection.aggregate.return_value.to_list.return_value = expected_results
 
         results = await progress_repository.get_engagement_heatmap(user_id, weeks=4)
 
@@ -620,7 +588,7 @@ class TestEngagementHeatmap:
         self, progress_repository, mock_collection
     ):
         """Test heatmap when no activity exists."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         results = await progress_repository.get_engagement_heatmap(ObjectId(), weeks=4)
 
@@ -632,7 +600,7 @@ class TestEngagementHeatmap:
     ):
         """Test that the heatmap pipeline match stage filters by userId."""
         user_id = ObjectId()
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await progress_repository.get_engagement_heatmap(user_id, weeks=4)
 
@@ -645,7 +613,7 @@ class TestEngagementHeatmap:
         self, progress_repository, mock_collection
     ):
         """Test that the heatmap pipeline sorts results oldest-first."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await progress_repository.get_engagement_heatmap(ObjectId(), weeks=4)
 
@@ -659,18 +627,13 @@ class TestEngagementHeatmap:
         self, progress_repository, mock_collection, weeks
     ):
         """Test that different weeks values produce a valid timestamp cutoff."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await progress_repository.get_engagement_heatmap(ObjectId(), weeks=weeks)
 
         pipeline = mock_collection.aggregate.call_args[0][0]
         cutoff = pipeline[0]["$match"]["timestamp"]["$gte"]
         assert isinstance(cutoff, datetime)
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestAverageCompletionTime
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestAverageCompletionTime:
@@ -681,7 +644,9 @@ class TestAverageCompletionTime:
         self, progress_repository, mock_collection
     ):
         """Test getting average completion time for resources."""
-        mock_collection.aggregate.return_value = _cursor({"avg_seconds": 245.5})
+        mock_collection.aggregate.return_value.to_list.return_value = [
+            {"avg_seconds": 245.5}
+        ]
 
         avg_time = await progress_repository.get_average_completion_time(ObjectId())
 
@@ -692,7 +657,9 @@ class TestAverageCompletionTime:
         self, progress_repository, mock_collection
     ):
         """Test getting average completion time filtered by resource type."""
-        mock_collection.aggregate.return_value = _cursor({"avg_seconds": 180.0})
+        mock_collection.aggregate.return_value.to_list.return_value = [
+            {"avg_seconds": 180.0}
+        ]
 
         avg_time = await progress_repository.get_average_completion_time(
             ObjectId(), resource_type="video"
@@ -705,7 +672,7 @@ class TestAverageCompletionTime:
         self, progress_repository, mock_collection
     ):
         """Test getting average completion time with no data."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         avg_time = await progress_repository.get_average_completion_time(ObjectId())
 
@@ -716,7 +683,7 @@ class TestAverageCompletionTime:
         self, progress_repository, mock_collection
     ):
         """Test that the pipeline filters on eventType=time_spent."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await progress_repository.get_average_completion_time(ObjectId())
 
@@ -729,7 +696,7 @@ class TestAverageCompletionTime:
         self, progress_repository, mock_collection
     ):
         """Test that resource_type adds a filter to the pipeline match stage."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await progress_repository.get_average_completion_time(
             ObjectId(), resource_type="pdf"
@@ -740,18 +707,13 @@ class TestAverageCompletionTime:
         assert match_stage["metadata.resourceType"] == "pdf"
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestCleanup
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestCleanup:
     """Tests for data cleanup operations."""
 
     @pytest.mark.asyncio
     async def test_cleanup_old_data(self, progress_repository, mock_collection):
         """Test cleaning up old progress data."""
-        mock_collection.delete_many.return_value = _delete_mock(deleted_count=1000)
+        mock_collection.delete_many.return_value = Mock(deleted_count=1000)
 
         deleted_count = await progress_repository.cleanup_old_data(days_to_keep=90)
 
@@ -765,7 +727,7 @@ class TestCleanup:
         self, progress_repository, mock_collection
     ):
         """Test that the cleanup filter uses $lt with a datetime value."""
-        mock_collection.delete_many.return_value = _delete_mock()
+        mock_collection.delete_many.return_value = Mock(deleted_count=0)
 
         await progress_repository.cleanup_old_data(days_to_keep=30)
 
@@ -775,7 +737,7 @@ class TestCleanup:
     @pytest.mark.asyncio
     async def test_cleanup_old_data_no_data(self, progress_repository, mock_collection):
         """Test cleanup with no old data."""
-        mock_collection.delete_many.return_value = _delete_mock(deleted_count=0)
+        mock_collection.delete_many.return_value = Mock(deleted_count=0)
 
         deleted_count = await progress_repository.cleanup_old_data(90)
 
@@ -787,17 +749,12 @@ class TestCleanup:
         self, progress_repository, mock_collection, days_to_keep
     ):
         """Test that different retention windows all produce a valid cutoff datetime."""
-        mock_collection.delete_many.return_value = _delete_mock()
+        mock_collection.delete_many.return_value = Mock(deleted_count=0)
 
         await progress_repository.cleanup_old_data(days_to_keep=days_to_keep)
 
         called_filter = mock_collection.delete_many.call_args[0][0]
         assert isinstance(called_filter["timestamp"]["$lt"], datetime)
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestDocumentStructure
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestDocumentStructure:
@@ -808,7 +765,7 @@ class TestDocumentStructure:
         self, progress_repository, mock_collection
     ):
         """Test that every required top-level field is present."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await progress_repository.track_progress(
             ObjectId(), ObjectId(), ObjectId(), None, "view", 1.0
@@ -826,7 +783,7 @@ class TestDocumentStructure:
         user_id = ObjectId()
         enrollment_id = ObjectId()
         course_id = ObjectId()
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await progress_repository.track_progress(
             user_id, enrollment_id, course_id, None, "view", 1.0
@@ -862,11 +819,6 @@ class TestDocumentStructure:
         assert doc["value"] == 100
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestQueryFilters
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestQueryFilters:
     """Tests for filter construction across all query methods."""
 
@@ -876,7 +828,7 @@ class TestQueryFilters:
     ):
         """Test that get_user_progress_over_time always scopes to the given userId."""
         user_id = ObjectId()
-        mock_collection.find.return_value = _cursor()
+        mock_collection.find.return_value.to_list.return_value = []
 
         await progress_repository.get_user_progress_over_time(user_id)
 
@@ -888,7 +840,7 @@ class TestQueryFilters:
         self, progress_repository, mock_collection
     ):
         """Test that omitting course_id does not add it to the filter."""
-        mock_collection.find.return_value = _cursor()
+        mock_collection.find.return_value.to_list.return_value = []
 
         await progress_repository.get_user_progress_over_time(ObjectId())
 
@@ -900,7 +852,7 @@ class TestQueryFilters:
         self, progress_repository, mock_collection
     ):
         """Test that omitting event_types does not add it to the filter."""
-        mock_collection.find.return_value = _cursor()
+        mock_collection.find.return_value.to_list.return_value = []
 
         await progress_repository.get_user_progress_over_time(ObjectId())
 
@@ -912,17 +864,12 @@ class TestQueryFilters:
         self, progress_repository, mock_collection
     ):
         """Test that cleanup uses $lt to target only old documents."""
-        mock_collection.delete_many.return_value = _delete_mock()
+        mock_collection.delete_many.return_value = Mock(deleted_count=0)
 
         await progress_repository.cleanup_old_data(days_to_keep=90)
 
         called_filter = mock_collection.delete_many.call_args[0][0]
         assert "$lt" in called_filter["timestamp"]
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestEdgeCases
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestEdgeCases:
@@ -933,7 +880,7 @@ class TestEdgeCases:
         self, progress_repository, mock_collection
     ):
         """Test tracking progress with all optional values as None."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await progress_repository.track_progress(
             ObjectId(), ObjectId(), ObjectId(), None, "test", 1.0, None
@@ -977,7 +924,7 @@ class TestEdgeCases:
         self, progress_repository, mock_collection
     ):
         """Test heatmap with zero weeks (minimal time window)."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         results = await progress_repository.get_engagement_heatmap(ObjectId(), weeks=0)
 
@@ -988,7 +935,7 @@ class TestEdgeCases:
         self, progress_repository, mock_collection
     ):
         """Test course engagement with invalid bucket size defaults to day format."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         results = await progress_repository.get_course_engagement(
             ObjectId(),
@@ -1016,22 +963,16 @@ class TestEdgeCases:
                 "avg_time_spent": None,
             }
         ]
-        mock_collection.aggregate.return_value = _cursor(*expected_results)
+        mock_collection.aggregate.return_value.to_list.return_value = expected_results
 
         results = await progress_repository.get_resource_analytics(ObjectId())
 
         assert results["avg_time_spent"] == 0
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestFactoryVariants
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestFactoryVariants:
     """
     Parametrized coverage of all specialised factory classes.
-
     Verifies that each factory produces a document with the correct event type,
     required keys, and that the document can round-trip through track_progress.
     """
@@ -1112,7 +1053,7 @@ class TestFactoryVariants:
         """Test that each factory doc's fields can drive track_progress without error."""
         doc = factory.build()
         inserted_id = ObjectId()
-        mock_collection.insert_one.return_value = _insert_mock(inserted_id)
+        mock_collection.insert_one.return_value = Mock(inserted_id=inserted_id)
 
         result = await progress_repository.track_progress(
             doc["metadata"]["userId"],

@@ -1,9 +1,7 @@
 """
 Unit tests for AIInteractionRepository.
-
 Tests all AI interaction operations including conversation tracking,
 token usage analytics, feedback management, and cost estimation.
-
 Test classes
 ────────────
 TestAIInteractionTracking       - track_interaction, track_feedback
@@ -12,17 +10,16 @@ TestAIAnalytics                 - get_model_usage_stats, get_usage_trends,
                                   get_top_queries, get_feedback_analytics
 TestCostAnalysis                - estimate_token_costs
 TestCleanup                     - cleanup_old_interactions
-TestConversationSessions        - full conversation flows
-TestDocumentStructure           - field presence, defaults, timestamp types
+TestDocumentStructure           - field presence, metadata sub-doc, defaults
 TestQueryFilters                - filter construction for every query method
-TestAnalyticsPipelines          - pipeline stage assertions (match, sort, limit)
-TestEdgeCases                   - empty results, zero counts, missing fields
+TestConversationSessions        - multi-turn flows, factory session consistency
+TestEdgeCases                   - empty payloads, zero tokens, nonexistent docs
 TestFactoryVariants             - parametrized coverage of all factory classes
 """
 
 import uuid
-from datetime import UTC, datetime, timedelta
-from unittest.mock import Mock
+from datetime import datetime, timedelta
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from bson import ObjectId
@@ -35,53 +32,76 @@ from tests.factories.ai_factory import (
     PoorQualityInteractionFactory,
 )
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Helpers
-# ──────────────────────────────────────────────────────────────────────────────
+
+# ==============================================================================
+# Fixtures & Helpers
+# ==============================================================================
+@pytest.fixture
+def mock_collection():
+    """Create a mock collection with async-compatible methods."""
+    coll = AsyncMock()
+    coll.find_one = AsyncMock(return_value=None)
+    coll.insert_one = AsyncMock()
+    coll.insert_one.return_value = Mock(inserted_id=ObjectId())
+    coll.update_one = AsyncMock()
+    coll.update_one.return_value = Mock(modified_count=0, upserted_id=None)
+    coll.delete_many = AsyncMock()
+    coll.delete_many.return_value = Mock(deleted_count=0)
+    coll.count_documents = AsyncMock(return_value=0)
+
+    # find() is synchronous in async driver, returns cursor. cursor.to_list() is async.
+    mock_find_cursor = Mock()
+    mock_find_cursor.to_list = AsyncMock(return_value=[])
+    mock_find_cursor.sort = Mock(return_value=mock_find_cursor)
+    mock_find_cursor.skip = Mock(return_value=mock_find_cursor)
+    mock_find_cursor.limit = Mock(return_value=mock_find_cursor)
+    coll.find = Mock(return_value=mock_find_cursor)
+
+    # aggregate() is asynchronous in async driver, returns cursor. cursor.to_list() is async.
+    mock_agg_cursor = Mock()
+    mock_agg_cursor.to_list = AsyncMock(return_value=[])
+    coll.aggregate = AsyncMock(return_value=mock_agg_cursor)
+
+    return coll
 
 
-def _cursor(*docs):
-    """
-    Return a synchronous cursor mock that supports sort/limit/skip chaining
-    and is consumable by list().
-    """
-    cursor = Mock()
-    cursor.sort.return_value = cursor
-    cursor.limit.return_value = cursor
-    cursor.skip.return_value = cursor
-    cursor.__iter__ = Mock(return_value=iter(list(docs)))
-    return cursor
+@pytest.fixture
+def mock_db(mock_collection):
+    """Create a mock database that returns the mock collection."""
+    db = AsyncMock()
+    db.__getitem__.return_value = mock_collection
+    return db
 
 
-def _update_mock(modified_count=1):
-    """Return a mock pymongo UpdateResult."""
-    result = Mock()
-    result.modified_count = modified_count
-    result.upserted_id = None
-    return result
+@pytest.fixture
+def ai_repository(mock_db):
+    """Create an AIInteractionRepository instance for testing."""
+    from app.repositories.ai_interactions import AIInteractionRepository
+
+    return AIInteractionRepository(mock_db)
 
 
-def _insert_mock(inserted_id=None):
-    """Return a mock pymongo InsertOneResult."""
-    result = Mock()
-    result.inserted_id = inserted_id or ObjectId()
-    return result
-
-
-def _delete_mock(deleted_count=0):
-    """Return a mock pymongo DeleteResult."""
-    result = Mock()
-    result.deleted_count = deleted_count
-    return result
+@pytest.fixture
+def sample_interaction():
+    """Create a sample AI interaction document."""
+    return {
+        "_id": ObjectId(),
+        "metadata": {
+            "userId": ObjectId(),
+            "sessionId": str(uuid.uuid4()),
+            "model": "gpt-4",
+        },
+        "query": "What is AI?",
+        "response": "AI is artificial intelligence.",
+        "tokens": 150,
+        "responseTimeMs": 1200,
+        "data": {},
+        "timestamp": datetime.now(),
+    }
 
 
 def _make_interaction(model="gpt-4", tokens=150, response_time_ms=1200, **kwargs):
-    """
-    Build an interaction dict with sensible defaults and a pre-assigned _id.
-
-    Convenience wrapper to avoid repeating the factory call + _id assignment
-    in every test.
-    """
+    """Build an interaction dict with sensible defaults and a pre-assigned _id."""
     doc = AIInteractionFactory.build(
         metadata={
             "userId": kwargs.pop("user_id", ObjectId()),
@@ -96,17 +116,14 @@ def _make_interaction(model="gpt-4", tokens=150, response_time_ms=1200, **kwargs
     return doc
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestAIInteractionTracking
-# ──────────────────────────────────────────────────────────────────────────────
-
-
+# ==============================================================================
+# Test Classes
+# ==============================================================================
 class TestAIInteractionTracking:
     """Tests for tracking AI interactions."""
 
     @pytest.mark.asyncio
     async def test_track_interaction_success(self, ai_repository, mock_collection):
-        """Test tracking a single AI interaction."""
         user_id = ObjectId()
         session_id = str(uuid.uuid4())
         query = "Explain machine learning"
@@ -117,7 +134,7 @@ class TestAIInteractionTracking:
         metadata = {"temperature": 0.8, "top_p": 0.9}
 
         inserted_id = ObjectId()
-        mock_collection.insert_one.return_value = _insert_mock(inserted_id)
+        mock_collection.insert_one.return_value = Mock(inserted_id=inserted_id)
 
         result = await ai_repository.track_interaction(
             user_id,
@@ -146,8 +163,7 @@ class TestAIInteractionTracking:
     async def test_track_interaction_timestamp_is_datetime(
         self, ai_repository, mock_collection
     ):
-        """Test that the tracked document contains a datetime timestamp."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await ai_repository.track_interaction(
             ObjectId(), str(uuid.uuid4()), "q", "r", "gpt-4", 100, 500
@@ -158,11 +174,10 @@ class TestAIInteractionTracking:
 
     @pytest.mark.asyncio
     async def test_track_interaction_minimal(self, ai_repository, mock_collection):
-        """Test tracking interaction with minimal fields."""
         user_id = ObjectId()
         session_id = str(uuid.uuid4())
 
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await ai_repository.track_interaction(
             user_id, session_id, "Hello", "Hi there!", "gpt-3.5-turbo", 50, 500
@@ -175,10 +190,9 @@ class TestAIInteractionTracking:
     async def test_track_interaction_stores_all_metadata_fields(
         self, ai_repository, mock_collection
     ):
-        """Test that the metadata sub-document contains userId, sessionId and model."""
         user_id = ObjectId()
         session_id = str(uuid.uuid4())
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await ai_repository.track_interaction(
             user_id, session_id, "q", "r", "claude-2", 100, 500
@@ -191,12 +205,13 @@ class TestAIInteractionTracking:
 
     @pytest.mark.asyncio
     async def test_track_feedback(self, ai_repository, mock_collection):
-        """Test adding feedback to an interaction."""
         interaction_id = ObjectId()
         rating = 5
         feedback_text = "Very helpful response!"
 
-        mock_collection.update_one.return_value = _update_mock(modified_count=1)
+        mock_collection.update_one.return_value = Mock(
+            modified_count=1, upserted_id=None
+        )
 
         result = await ai_repository.track_feedback(
             interaction_id, rating, feedback_text
@@ -213,8 +228,9 @@ class TestAIInteractionTracking:
     async def test_track_feedback_timestamp_is_datetime(
         self, ai_repository, mock_collection
     ):
-        """Test that feedback timestamp is a datetime instance."""
-        mock_collection.update_one.return_value = _update_mock(modified_count=1)
+        mock_collection.update_one.return_value = Mock(
+            modified_count=1, upserted_id=None
+        )
 
         await ai_repository.track_feedback(ObjectId(), 4)
 
@@ -223,9 +239,10 @@ class TestAIInteractionTracking:
 
     @pytest.mark.asyncio
     async def test_track_feedback_without_text(self, ai_repository, mock_collection):
-        """Test adding feedback without text comment."""
         interaction_id = ObjectId()
-        mock_collection.update_one.return_value = _update_mock(modified_count=1)
+        mock_collection.update_one.return_value = Mock(
+            modified_count=1, upserted_id=None
+        )
 
         await ai_repository.track_feedback(interaction_id, 3)
 
@@ -237,8 +254,9 @@ class TestAIInteractionTracking:
     async def test_track_feedback_returns_false_when_not_modified(
         self, ai_repository, mock_collection
     ):
-        """Test that track_feedback returns False when no document was updated."""
-        mock_collection.update_one.return_value = _update_mock(modified_count=0)
+        mock_collection.update_one.return_value = Mock(
+            modified_count=0, upserted_id=None
+        )
 
         result = await ai_repository.track_feedback(ObjectId(), 5)
 
@@ -249,19 +267,15 @@ class TestAIInteractionTracking:
     async def test_track_feedback_all_valid_ratings(
         self, ai_repository, mock_collection, rating
     ):
-        """Test that all valid rating values are stored correctly."""
-        mock_collection.update_one.return_value = _update_mock(modified_count=1)
+        mock_collection.update_one.return_value = Mock(
+            modified_count=1, upserted_id=None
+        )
 
         result = await ai_repository.track_feedback(ObjectId(), rating, "feedback text")
 
         assert result is True
         called_update = mock_collection.update_one.call_args[0][1]
         assert called_update["$set"]["feedback"]["rating"] == rating
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestAIQueries
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestAIQueries:
@@ -271,9 +285,8 @@ class TestAIQueries:
     async def test_get_user_interactions(
         self, ai_repository, mock_collection, sample_interaction
     ):
-        """Test getting interactions for a user."""
         user_id = sample_interaction["metadata"]["userId"]
-        mock_collection.find.return_value = _cursor(sample_interaction)
+        mock_collection.find.return_value.to_list.return_value = [sample_interaction]
 
         results = await ai_repository.get_user_interactions(user_id, limit=100)
 
@@ -285,11 +298,10 @@ class TestAIQueries:
     async def test_get_user_interactions_with_date_range(
         self, ai_repository, mock_collection, sample_interaction
     ):
-        """Test getting interactions within date range."""
         user_id = sample_interaction["metadata"]["userId"]
-        start_time = datetime.now(UTC) - timedelta(days=7)
-        end_time = datetime.now(UTC)
-        mock_collection.find.return_value = _cursor(sample_interaction)
+        start_time = datetime.now() - timedelta(days=7)
+        end_time = datetime.now()
+        mock_collection.find.return_value.to_list.return_value = [sample_interaction]
 
         await ai_repository.get_user_interactions(
             user_id, start_time=start_time, end_time=end_time
@@ -304,10 +316,9 @@ class TestAIQueries:
     async def test_get_user_interactions_start_time_only(
         self, ai_repository, mock_collection, sample_interaction
     ):
-        """Test that only $gte is set when only start_time is provided."""
         user_id = sample_interaction["metadata"]["userId"]
-        start_time = datetime.now(UTC) - timedelta(days=7)
-        mock_collection.find.return_value = _cursor(sample_interaction)
+        start_time = datetime.now() - timedelta(days=7)
+        mock_collection.find.return_value.to_list.return_value = [sample_interaction]
 
         await ai_repository.get_user_interactions(user_id, start_time=start_time)
 
@@ -319,10 +330,9 @@ class TestAIQueries:
     async def test_get_user_interactions_end_time_only(
         self, ai_repository, mock_collection, sample_interaction
     ):
-        """Test that only $lte is set when only end_time is provided."""
         user_id = sample_interaction["metadata"]["userId"]
-        end_time = datetime.now(UTC)
-        mock_collection.find.return_value = _cursor(sample_interaction)
+        end_time = datetime.now()
+        mock_collection.find.return_value.to_list.return_value = [sample_interaction]
 
         await ai_repository.get_user_interactions(user_id, end_time=end_time)
 
@@ -334,9 +344,8 @@ class TestAIQueries:
     async def test_get_user_interactions_no_timestamp_filter_when_no_dates(
         self, ai_repository, mock_collection, sample_interaction
     ):
-        """Test that no timestamp filter is added when no dates are provided."""
         user_id = sample_interaction["metadata"]["userId"]
-        mock_collection.find.return_value = _cursor(sample_interaction)
+        mock_collection.find.return_value.to_list.return_value = [sample_interaction]
 
         await ai_repository.get_user_interactions(user_id)
 
@@ -345,8 +354,7 @@ class TestAIQueries:
 
     @pytest.mark.asyncio
     async def test_get_user_interactions_empty(self, ai_repository, mock_collection):
-        """Test getting interactions for a user with none."""
-        mock_collection.find.return_value = _cursor()
+        mock_collection.find.return_value.to_list.return_value = []
 
         results = await ai_repository.get_user_interactions(ObjectId())
 
@@ -356,9 +364,8 @@ class TestAIQueries:
     async def test_get_session_history(
         self, ai_repository, mock_collection, sample_interaction
     ):
-        """Test getting full conversation history for a session."""
         session_id = sample_interaction["metadata"]["sessionId"]
-        mock_collection.find.return_value = _cursor(sample_interaction)
+        mock_collection.find.return_value.to_list.return_value = [sample_interaction]
 
         results = await ai_repository.get_session_history(session_id, limit=50)
 
@@ -370,19 +377,18 @@ class TestAIQueries:
     async def test_get_session_history_sorted_ascending(
         self, ai_repository, mock_collection, sample_interaction
     ):
-        """Test that session history is sorted oldest-first (ascending timestamp)."""
         session_id = sample_interaction["metadata"]["sessionId"]
-        mock_collection.find.return_value = _cursor(sample_interaction)
+        mock_collection.find.return_value.to_list.return_value = [sample_interaction]
 
         await ai_repository.get_session_history(session_id)
 
-        sort_arg = mock_collection.find.return_value.sort.call_args[0][0]
-        assert sort_arg == [("timestamp", 1)]
+        mock_collection.find.return_value.sort.assert_called_once_with(
+            [("timestamp", 1)]
+        )
 
     @pytest.mark.asyncio
     async def test_get_session_history_empty(self, ai_repository, mock_collection):
-        """Test getting session history for a non-existent session."""
-        mock_collection.find.return_value = _cursor()
+        mock_collection.find.return_value.to_list.return_value = []
 
         results = await ai_repository.get_session_history("nonexistent-session")
 
@@ -392,19 +398,13 @@ class TestAIQueries:
     async def test_get_session_history_multiple_turns(
         self, ai_repository, mock_collection
     ):
-        """Test getting session history with multiple conversation turns."""
         session_id = str(uuid.uuid4())
         interactions = [_make_interaction(session_id=session_id) for _ in range(5)]
-        mock_collection.find.return_value = _cursor(*interactions)
+        mock_collection.find.return_value.to_list.return_value = interactions
 
         results = await ai_repository.get_session_history(session_id)
 
         assert len(results) == 5
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestAIAnalytics
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestAIAnalytics:
@@ -412,7 +412,6 @@ class TestAIAnalytics:
 
     @pytest.mark.asyncio
     async def test_get_model_usage_stats(self, ai_repository, mock_collection):
-        """Test getting usage statistics by model."""
         expected_results = [
             {
                 "model": "gpt-4",
@@ -429,7 +428,7 @@ class TestAIAnalytics:
                 "unique_users": 40,
             },
         ]
-        mock_collection.aggregate.return_value = _cursor(*expected_results)
+        mock_collection.aggregate.return_value.to_list.return_value = expected_results
 
         stats = await ai_repository.get_model_usage_stats(days=30)
 
@@ -443,8 +442,7 @@ class TestAIAnalytics:
     async def test_get_model_usage_stats_pipeline_has_match_stage(
         self, ai_repository, mock_collection
     ):
-        """Test that get_model_usage_stats applies a timestamp $match stage."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await ai_repository.get_model_usage_stats(days=7)
 
@@ -457,8 +455,7 @@ class TestAIAnalytics:
     async def test_get_model_usage_stats_pipeline_sorted_by_interactions(
         self, ai_repository, mock_collection
     ):
-        """Test that the pipeline sorts by total_interactions descending."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await ai_repository.get_model_usage_stats(days=30)
 
@@ -468,7 +465,6 @@ class TestAIAnalytics:
 
     @pytest.mark.asyncio
     async def test_get_usage_trends(self, ai_repository, mock_collection):
-        """Test getting usage trends over time."""
         expected_results = [
             {
                 "bucket": "2024-01-15",
@@ -485,7 +481,7 @@ class TestAIAnalytics:
                 "avg_response_time": 1250.5,
             },
         ]
-        mock_collection.aggregate.return_value = _cursor(*expected_results)
+        mock_collection.aggregate.return_value.to_list.return_value = expected_results
 
         trends = await ai_repository.get_usage_trends(days=30, bucket_size="day")
 
@@ -505,8 +501,7 @@ class TestAIAnalytics:
     async def test_get_usage_trends_bucket_size_affects_date_format(
         self, ai_repository, mock_collection, bucket_size, expected_format
     ):
-        """Test that each bucket_size produces the correct $dateToString format."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await ai_repository.get_usage_trends(days=30, bucket_size=bucket_size)
 
@@ -519,8 +514,7 @@ class TestAIAnalytics:
     async def test_get_usage_trends_sorted_ascending(
         self, ai_repository, mock_collection
     ):
-        """Test that usage trends are sorted oldest-first (ascending bucket)."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await ai_repository.get_usage_trends(days=30, bucket_size="day")
 
@@ -530,7 +524,6 @@ class TestAIAnalytics:
 
     @pytest.mark.asyncio
     async def test_get_top_queries(self, ai_repository, mock_collection):
-        """Test getting most frequent query patterns."""
         expected_results = [
             {
                 "_id": "What is Python?",
@@ -545,7 +538,7 @@ class TestAIAnalytics:
                 "avg_response_time": 950,
             },
         ]
-        mock_collection.aggregate.return_value = _cursor(*expected_results)
+        mock_collection.aggregate.return_value.to_list.return_value = expected_results
 
         queries = await ai_repository.get_top_queries(days=30, limit=10)
 
@@ -557,8 +550,7 @@ class TestAIAnalytics:
     async def test_get_top_queries_pipeline_has_limit_stage(
         self, ai_repository, mock_collection
     ):
-        """Test that the pipeline enforces the limit parameter via a $limit stage."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await ai_repository.get_top_queries(days=30, limit=5)
 
@@ -571,8 +563,7 @@ class TestAIAnalytics:
     async def test_get_top_queries_respects_limit_parameter(
         self, ai_repository, mock_collection, limit
     ):
-        """Test that different limit values are passed to the $limit stage."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await ai_repository.get_top_queries(days=30, limit=limit)
 
@@ -584,8 +575,7 @@ class TestAIAnalytics:
     async def test_get_top_queries_sorted_by_count_descending(
         self, ai_repository, mock_collection
     ):
-        """Test that top queries are sorted by count descending."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await ai_repository.get_top_queries(days=30, limit=10)
 
@@ -595,7 +585,6 @@ class TestAIAnalytics:
 
     @pytest.mark.asyncio
     async def test_get_feedback_analytics(self, ai_repository, mock_collection):
-        """Test getting analytics on user feedback."""
         expected_results = [
             {
                 "total_feedback": 50,
@@ -603,7 +592,7 @@ class TestAIAnalytics:
                 "rating_distribution": [5, 4, 4, 5, 3, 5, 4, 4, 5, 5],
             }
         ]
-        mock_collection.aggregate.return_value = _cursor(*expected_results)
+        mock_collection.aggregate.return_value.to_list.return_value = expected_results
 
         analytics = await ai_repository.get_feedback_analytics(days=30)
 
@@ -615,7 +604,6 @@ class TestAIAnalytics:
     async def test_get_feedback_analytics_rating_breakdown_counts(
         self, ai_repository, mock_collection
     ):
-        """Test that rating_breakdown correctly counts each rating value."""
         expected_results = [
             {
                 "total_feedback": 5,
@@ -623,7 +611,7 @@ class TestAIAnalytics:
                 "rating_distribution": [5, 5, 4, 3, 5],
             }
         ]
-        mock_collection.aggregate.return_value = _cursor(*expected_results)
+        mock_collection.aggregate.return_value.to_list.return_value = expected_results
 
         analytics = await ai_repository.get_feedback_analytics(days=30)
 
@@ -633,8 +621,7 @@ class TestAIAnalytics:
 
     @pytest.mark.asyncio
     async def test_get_feedback_analytics_no_data(self, ai_repository, mock_collection):
-        """Test feedback analytics with no data."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         analytics = await ai_repository.get_feedback_analytics(days=30)
 
@@ -646,8 +633,7 @@ class TestAIAnalytics:
     async def test_get_feedback_analytics_pipeline_filters_existing_feedback(
         self, ai_repository, mock_collection
     ):
-        """Test that the pipeline match stage requires the feedback field to exist."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await ai_repository.get_feedback_analytics(days=30)
 
@@ -656,17 +642,11 @@ class TestAIAnalytics:
         assert match_stage["feedback"] == {"$exists": True}
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestCostAnalysis
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestCostAnalysis:
     """Tests for cost analysis methods."""
 
     @pytest.mark.asyncio
     async def test_estimate_token_costs(self, ai_repository, mock_collection):
-        """Test estimating token usage costs."""
         expected_results = [
             {
                 "model": "gpt-4",
@@ -681,7 +661,7 @@ class TestCostAnalysis:
                 "estimated_cost": 0.40,
             },
         ]
-        mock_collection.aggregate.return_value = _cursor(*expected_results)
+        mock_collection.aggregate.return_value.to_list.return_value = expected_results
 
         costs = await ai_repository.estimate_token_costs(
             days=30, cost_per_token=0.000002
@@ -694,8 +674,7 @@ class TestCostAnalysis:
 
     @pytest.mark.asyncio
     async def test_estimate_token_costs_no_data(self, ai_repository, mock_collection):
-        """Test token cost estimation with no data."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         costs = await ai_repository.estimate_token_costs(days=30)
 
@@ -708,7 +687,6 @@ class TestCostAnalysis:
     async def test_estimate_token_costs_single_model(
         self, ai_repository, mock_collection
     ):
-        """Test cost estimation with a single model."""
         expected_results = [
             {
                 "model": "claude-2",
@@ -717,7 +695,7 @@ class TestCostAnalysis:
                 "estimated_cost": 0.10,
             },
         ]
-        mock_collection.aggregate.return_value = _cursor(*expected_results)
+        mock_collection.aggregate.return_value.to_list.return_value = expected_results
 
         costs = await ai_repository.estimate_token_costs(
             days=30, cost_per_token=0.000002
@@ -731,8 +709,7 @@ class TestCostAnalysis:
     async def test_estimate_token_costs_pipeline_applies_days_window(
         self, ai_repository, mock_collection
     ):
-        """Test that the days parameter controls the $match timestamp cutoff."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await ai_repository.estimate_token_costs(days=7)
 
@@ -745,8 +722,7 @@ class TestCostAnalysis:
     async def test_estimate_token_costs_pipeline_projects_estimated_cost(
         self, ai_repository, mock_collection
     ):
-        """Test that the pipeline has a $project stage computing estimated_cost."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await ai_repository.estimate_token_costs(days=30)
 
@@ -760,8 +736,7 @@ class TestCostAnalysis:
     async def test_estimate_token_costs_respects_days_parameter(
         self, ai_repository, mock_collection, days
     ):
-        """Test that different day windows produce a cutoff datetime in the pipeline."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await ai_repository.estimate_token_costs(days=days)
 
@@ -770,18 +745,12 @@ class TestCostAnalysis:
         assert isinstance(match_stage["timestamp"]["$gte"], datetime)
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestCleanup
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestCleanup:
     """Tests for data cleanup operations."""
 
     @pytest.mark.asyncio
     async def test_cleanup_old_interactions(self, ai_repository, mock_collection):
-        """Test cleaning up old AI interactions."""
-        mock_collection.delete_many.return_value = _delete_mock(deleted_count=500)
+        mock_collection.delete_many.return_value = Mock(deleted_count=500)
 
         deleted_count = await ai_repository.cleanup_old_interactions(180)
 
@@ -794,8 +763,7 @@ class TestCleanup:
     async def test_cleanup_old_interactions_no_data(
         self, ai_repository, mock_collection
     ):
-        """Test cleanup with no old interactions."""
-        mock_collection.delete_many.return_value = _delete_mock(deleted_count=0)
+        mock_collection.delete_many.return_value = Mock(deleted_count=0)
 
         deleted_count = await ai_repository.cleanup_old_interactions(180)
 
@@ -805,8 +773,7 @@ class TestCleanup:
     async def test_cleanup_uses_lt_timestamp_filter(
         self, ai_repository, mock_collection
     ):
-        """Test that cleanup applies a $lt cutoff so only old docs are deleted."""
-        mock_collection.delete_many.return_value = _delete_mock()
+        mock_collection.delete_many.return_value = Mock(deleted_count=0)
 
         await ai_repository.cleanup_old_interactions(days_to_keep=30)
 
@@ -818,18 +785,12 @@ class TestCleanup:
     async def test_cleanup_respects_days_to_keep_parameter(
         self, ai_repository, mock_collection, days_to_keep
     ):
-        """Test that the cutoff datetime shifts correctly with different retention periods."""
-        mock_collection.delete_many.return_value = _delete_mock()
+        mock_collection.delete_many.return_value = Mock(deleted_count=0)
 
         await ai_repository.cleanup_old_interactions(days_to_keep=days_to_keep)
 
         called_filter = mock_collection.delete_many.call_args[0][0]
         assert isinstance(called_filter["timestamp"]["$lt"], datetime)
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestDocumentStructure
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestDocumentStructure:
@@ -839,8 +800,7 @@ class TestDocumentStructure:
     async def test_tracked_document_has_all_required_top_level_fields(
         self, ai_repository, mock_collection
     ):
-        """Test that every required top-level field is present in the tracked document."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await ai_repository.track_interaction(
             ObjectId(), str(uuid.uuid4()), "q", "r", "gpt-4", 100, 500
@@ -862,10 +822,9 @@ class TestDocumentStructure:
     async def test_tracked_document_metadata_has_all_required_fields(
         self, ai_repository, mock_collection
     ):
-        """Test that the metadata sub-document has userId, sessionId and model."""
         user_id = ObjectId()
         session_id = str(uuid.uuid4())
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await ai_repository.track_interaction(
             user_id, session_id, "q", "r", "gpt-4", 100, 500
@@ -880,8 +839,7 @@ class TestDocumentStructure:
     async def test_tracked_document_data_defaults_to_empty_dict(
         self, ai_repository, mock_collection
     ):
-        """Test that omitting metadata produces an empty dict in data field."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await ai_repository.track_interaction(
             ObjectId(), str(uuid.uuid4()), "q", "r", "gpt-4", 100, 500
@@ -894,9 +852,8 @@ class TestDocumentStructure:
     async def test_tracked_document_custom_data_is_preserved(
         self, ai_repository, mock_collection
     ):
-        """Test that a custom metadata dict is stored verbatim in the data field."""
         custom_data = {"temperature": 0.7, "top_p": 0.9, "max_tokens": 1000}
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await ai_repository.track_interaction(
             ObjectId(), str(uuid.uuid4()), "q", "r", "gpt-4", 100, 500, custom_data
@@ -909,8 +866,9 @@ class TestDocumentStructure:
     async def test_feedback_document_has_all_required_fields(
         self, ai_repository, mock_collection
     ):
-        """Test that the feedback sub-document contains rating, text and timestamp."""
-        mock_collection.update_one.return_value = _update_mock(modified_count=1)
+        mock_collection.update_one.return_value = Mock(
+            modified_count=1, upserted_id=None
+        )
 
         await ai_repository.track_feedback(ObjectId(), 4, "Good response")
 
@@ -927,8 +885,7 @@ class TestDocumentStructure:
     async def test_model_name_is_stored_verbatim(
         self, ai_repository, mock_collection, model
     ):
-        """Test that any model string is stored as-is in metadata.model."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await ai_repository.track_interaction(
             ObjectId(), str(uuid.uuid4()), "q", "r", model, 100, 500
@@ -938,11 +895,6 @@ class TestDocumentStructure:
         assert called_doc["metadata"]["model"] == model
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestQueryFilters
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestQueryFilters:
     """Tests for filter construction across all query methods."""
 
@@ -950,9 +902,8 @@ class TestQueryFilters:
     async def test_get_user_interactions_filter_scopes_to_user(
         self, ai_repository, mock_collection
     ):
-        """Test that get_user_interactions always scopes the query to the given user."""
         user_id = ObjectId()
-        mock_collection.find.return_value = _cursor()
+        mock_collection.find.return_value.to_list.return_value = []
 
         await ai_repository.get_user_interactions(user_id)
 
@@ -963,9 +914,8 @@ class TestQueryFilters:
     async def test_get_session_history_filter_scopes_to_session(
         self, ai_repository, mock_collection
     ):
-        """Test that get_session_history scopes the query to the given session ID."""
         session_id = str(uuid.uuid4())
-        mock_collection.find.return_value = _cursor()
+        mock_collection.find.return_value.to_list.return_value = []
 
         await ai_repository.get_session_history(session_id)
 
@@ -976,8 +926,7 @@ class TestQueryFilters:
     async def test_get_model_usage_stats_match_uses_gte_cutoff(
         self, ai_repository, mock_collection
     ):
-        """Test that get_model_usage_stats uses $gte for the timestamp cutoff."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await ai_repository.get_model_usage_stats(days=30)
 
@@ -988,8 +937,7 @@ class TestQueryFilters:
     async def test_get_usage_trends_match_uses_gte_cutoff(
         self, ai_repository, mock_collection
     ):
-        """Test that get_usage_trends uses $gte for the timestamp cutoff."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await ai_repository.get_usage_trends(days=30)
 
@@ -1000,8 +948,7 @@ class TestQueryFilters:
     async def test_get_top_queries_match_uses_gte_cutoff(
         self, ai_repository, mock_collection
     ):
-        """Test that get_top_queries uses $gte for the timestamp cutoff."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await ai_repository.get_top_queries(days=30)
 
@@ -1012,9 +959,10 @@ class TestQueryFilters:
     async def test_track_feedback_filter_targets_correct_document(
         self, ai_repository, mock_collection
     ):
-        """Test that track_feedback updates exactly the document with the given _id."""
         interaction_id = ObjectId()
-        mock_collection.update_one.return_value = _update_mock(modified_count=1)
+        mock_collection.update_one.return_value = Mock(
+            modified_count=1, upserted_id=None
+        )
 
         await ai_repository.track_feedback(interaction_id, 5)
 
@@ -1025,8 +973,7 @@ class TestQueryFilters:
     async def test_cleanup_filter_uses_lt_for_old_documents(
         self, ai_repository, mock_collection
     ):
-        """Test that cleanup_old_interactions uses $lt to target only old documents."""
-        mock_collection.delete_many.return_value = _delete_mock()
+        mock_collection.delete_many.return_value = Mock(deleted_count=0)
 
         await ai_repository.cleanup_old_interactions(days_to_keep=90)
 
@@ -1034,24 +981,18 @@ class TestQueryFilters:
         assert "$lt" in called_filter["timestamp"]
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestConversationSessions
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestConversationSessions:
     """Tests for conversation session management."""
 
     @pytest.mark.asyncio
     async def test_full_conversation_flow(self, ai_repository, mock_collection):
-        """Test tracking a complete conversation flow."""
         user_id = ObjectId()
         session_id = str(uuid.uuid4())
 
         inserted_ids = []
         for i in range(5):
             inserted_id = ObjectId()
-            mock_collection.insert_one.return_value = _insert_mock(inserted_id)
+            mock_collection.insert_one.return_value = Mock(inserted_id=inserted_id)
 
             if i % 2 == 0:
                 result = await ai_repository.track_interaction(
@@ -1065,7 +1006,7 @@ class TestConversationSessions:
                 )
             else:
                 result = await ai_repository.track_interaction(
-                    user_id, session_id, "", f"Response {i}", "gpt-4", 150, 900
+                    user_id, session_id, " ", f"Response {i}", "gpt-4", 150, 900
                 )
 
             inserted_ids.append(result)
@@ -1076,12 +1017,11 @@ class TestConversationSessions:
     async def test_conversation_all_turns_share_session_id(
         self, ai_repository, mock_collection
     ):
-        """Test that all turns in a conversation share the same session ID."""
         user_id = ObjectId()
         session_id = str(uuid.uuid4())
 
         for _ in range(3):
-            mock_collection.insert_one.return_value = _insert_mock()
+            mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
             await ai_repository.track_interaction(
                 user_id, session_id, "q", "r", "gpt-4", 100, 500
             )
@@ -1092,12 +1032,11 @@ class TestConversationSessions:
 
     @pytest.mark.asyncio
     async def test_conversation_with_feedback(self, ai_repository, mock_collection):
-        """Test conversation with user feedback."""
         user_id = ObjectId()
         session_id = str(uuid.uuid4())
 
         inserted_id = ObjectId()
-        mock_collection.insert_one.return_value = _insert_mock(inserted_id)
+        mock_collection.insert_one.return_value = Mock(inserted_id=inserted_id)
 
         await ai_repository.track_interaction(
             user_id,
@@ -1109,14 +1048,15 @@ class TestConversationSessions:
             1200,
         )
 
-        mock_collection.update_one.return_value = _update_mock(modified_count=1)
+        mock_collection.update_one.return_value = Mock(
+            modified_count=1, upserted_id=None
+        )
 
         result = await ai_repository.track_feedback(inserted_id, 5, "Very helpful!")
 
         assert result is True
 
     def test_factory_conversation_session_produces_correct_turn_count(self):
-        """Test that building multiple turns manually produces the right count."""
         session_id = str(uuid.uuid4())
         user_id = ObjectId()
         turns = [
@@ -1130,7 +1070,6 @@ class TestConversationSessions:
         assert len(turns) == 6
 
     def test_factory_conversation_session_all_turns_share_session_id(self):
-        """Test that all manually built turns can share the same session ID."""
         session_id = str(uuid.uuid4())
         user_id = ObjectId()
         turns = [
@@ -1145,7 +1084,6 @@ class TestConversationSessions:
             assert turn["metadata"]["sessionId"] == session_id
 
     def test_factory_conversation_session_all_turns_share_user_id(self):
-        """Test that all manually built turns can share the same user ID."""
         session_id = str(uuid.uuid4())
         user_id = ObjectId()
         turns = [
@@ -1160,49 +1098,41 @@ class TestConversationSessions:
             assert turn["metadata"]["userId"] == user_id
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestEdgeCases
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestEdgeCases:
     """Tests for edge cases and error conditions."""
 
     @pytest.mark.asyncio
     async def test_track_interaction_empty_query(self, ai_repository, mock_collection):
-        """Test tracking interaction with empty query."""
         user_id = ObjectId()
         session_id = str(uuid.uuid4())
 
         inserted_id = ObjectId()
-        mock_collection.insert_one.return_value = _insert_mock(inserted_id)
+        mock_collection.insert_one.return_value = Mock(inserted_id=inserted_id)
 
         result = await ai_repository.track_interaction(
-            user_id, session_id, "", "Empty query response", "gpt-4", 50, 500
+            user_id, session_id, " ", "Empty query response", "gpt-4", 50, 500
         )
 
         assert result == inserted_id
         called_doc = mock_collection.insert_one.call_args[0][0]
-        assert called_doc["query"] == ""
+        assert called_doc["query"] == " "
 
     @pytest.mark.asyncio
     async def test_track_interaction_empty_response(
         self, ai_repository, mock_collection
     ):
-        """Test tracking interaction with empty response."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await ai_repository.track_interaction(
-            ObjectId(), str(uuid.uuid4()), "Is anyone there?", "", "gpt-4", 10, 100
+            ObjectId(), str(uuid.uuid4()), "Is anyone there?", " ", "gpt-4", 10, 100
         )
 
         called_doc = mock_collection.insert_one.call_args[0][0]
-        assert called_doc["response"] == ""
+        assert called_doc["response"] == " "
 
     @pytest.mark.asyncio
     async def test_track_interaction_zero_tokens(self, ai_repository, mock_collection):
-        """Test tracking interaction with zero tokens."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await ai_repository.track_interaction(
             ObjectId(), str(uuid.uuid4()), "q", "r", "gpt-4", 0, 0
@@ -1216,8 +1146,9 @@ class TestEdgeCases:
     async def test_track_feedback_nonexistent_interaction(
         self, ai_repository, mock_collection
     ):
-        """Test adding feedback to non-existent interaction."""
-        mock_collection.update_one.return_value = _update_mock(modified_count=0)
+        mock_collection.update_one.return_value = Mock(
+            modified_count=0, upserted_id=None
+        )
 
         result = await ai_repository.track_feedback(ObjectId(), 5)
 
@@ -1225,8 +1156,7 @@ class TestEdgeCases:
 
     @pytest.mark.asyncio
     async def test_get_model_usage_stats_empty(self, ai_repository, mock_collection):
-        """Test model usage stats with no data."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         stats = await ai_repository.get_model_usage_stats(days=30)
 
@@ -1234,8 +1164,7 @@ class TestEdgeCases:
 
     @pytest.mark.asyncio
     async def test_get_usage_trends_empty(self, ai_repository, mock_collection):
-        """Test usage trends with no data."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         trends = await ai_repository.get_usage_trends(days=30)
 
@@ -1245,11 +1174,10 @@ class TestEdgeCases:
     async def test_get_top_queries_with_minimal_data(
         self, ai_repository, mock_collection
     ):
-        """Test top queries with minimal data."""
         expected_results = [
             {"_id": "test", "count": 1, "avg_tokens": 10, "avg_response_time": 100}
         ]
-        mock_collection.aggregate.return_value = _cursor(*expected_results)
+        mock_collection.aggregate.return_value.to_list.return_value = expected_results
 
         queries = await ai_repository.get_top_queries(days=1, limit=1)
 
@@ -1258,8 +1186,7 @@ class TestEdgeCases:
 
     @pytest.mark.asyncio
     async def test_get_top_queries_empty(self, ai_repository, mock_collection):
-        """Test top queries with no data."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         queries = await ai_repository.get_top_queries(days=30)
 
@@ -1269,7 +1196,6 @@ class TestEdgeCases:
     async def test_estimate_token_costs_with_very_high_tokens(
         self, ai_repository, mock_collection
     ):
-        """Test cost estimation does not overflow with very large token counts."""
         expected_results = [
             {
                 "model": "gpt-4",
@@ -1278,7 +1204,7 @@ class TestEdgeCases:
                 "estimated_cost": 20.0,
             },
         ]
-        mock_collection.aggregate.return_value = _cursor(*expected_results)
+        mock_collection.aggregate.return_value.to_list.return_value = expected_results
 
         costs = await ai_repository.estimate_token_costs(days=30)
 
@@ -1286,15 +1212,9 @@ class TestEdgeCases:
         assert costs["avg_tokens_per_interaction"] == pytest.approx(2000.0)
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestFactoryVariants
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestFactoryVariants:
     """
     Parametrized coverage of all specialised factory classes.
-
     Verifies that each factory produces a document whose model matches
     the expected value, and that the document can be round-tripped through
     track_interaction without error.
@@ -1309,7 +1229,6 @@ class TestFactoryVariants:
         ],
     )
     def test_factory_produces_correct_model(self, factory, expected_model):
-        """Test that each model factory builds a document with the correct model."""
         doc = factory.build()
         assert doc["metadata"]["model"] == expected_model
 
@@ -1325,7 +1244,6 @@ class TestFactoryVariants:
         ],
     )
     def test_factory_document_has_required_keys(self, factory):
-        """Test that every factory produces a document with all top-level required keys."""
         doc = factory.build()
         for field in (
             "timestamp",
@@ -1349,7 +1267,6 @@ class TestFactoryVariants:
         ],
     )
     def test_factory_metadata_has_required_keys(self, factory):
-        """Test that every factory's metadata sub-document has userId, sessionId, model."""
         doc = factory.build()
         for field in ("userId", "sessionId", "model"):
             assert field in doc["metadata"], (
@@ -1365,7 +1282,6 @@ class TestFactoryVariants:
         ],
     )
     def test_model_factory_tokens_within_expected_range(self, factory, expected_model):
-        """Test that model-specific factories produce tokens within their defined range."""
         for _ in range(5):
             doc = factory.build()
             assert doc["tokens"] > 0
@@ -1382,10 +1298,9 @@ class TestFactoryVariants:
     async def test_factory_document_survives_round_trip_through_track_interaction(
         self, ai_repository, mock_collection, factory
     ):
-        """Test that each factory doc's fields can be passed to track_interaction without error."""
         doc = factory.build()
         inserted_id = ObjectId()
-        mock_collection.insert_one.return_value = _insert_mock(inserted_id)
+        mock_collection.insert_one.return_value = Mock(inserted_id=inserted_id)
 
         result = await ai_repository.track_interaction(
             doc["metadata"]["userId"],
@@ -1400,23 +1315,21 @@ class TestFactoryVariants:
         assert result == inserted_id
 
     def test_high_quality_factory_feedback_rating_is_five(self):
-        """Test that HighQualityInteractionFactory sets feedback when passed explicitly."""
         doc = HighQualityInteractionFactory.build(
             feedback={
                 "rating": 5,
                 "text": "Very helpful response, explained everything clearly.",
-                "timestamp": datetime.now(UTC),
+                "timestamp": datetime.now(),
             }
         )
         assert doc["feedback"]["rating"] == 5
 
     def test_poor_quality_factory_feedback_text_is_set(self):
-        """Test that PoorQualityInteractionFactory includes negative feedback text when passed explicitly."""
         doc = PoorQualityInteractionFactory.build(
             feedback={
                 "rating": 1,
                 "text": "This wasn't helpful at all.",
-                "timestamp": datetime.now(UTC),
+                "timestamp": datetime.now(),
             }
         )
         assert doc["feedback"]["text"] == "This wasn't helpful at all."

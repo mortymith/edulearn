@@ -1,29 +1,14 @@
 """
 Unit tests for NotificationRepository.
-
 Tests all notification operations including creation, read status,
 expiry management, and notification analytics.
-
-Test classes
-────────────
-TestNotificationCreation        - create_notification, create_bulk
-TestNotificationRetrieval       - find_by_user, find_unread_count,
-                                  find_unsent, find_expiring_soon
-TestNotificationStatus          - mark_as_read, mark_all_as_read,
-                                  mark_as_sent, mark_bulk_as_sent
-TestNotificationCleanup         - delete_read_notifications, cleanup_expired
-TestNotificationAnalytics       - get_notification_stats, get_daily_breakdown
-TestDocumentStructure           - field presence, defaults, status sub-doc
-TestQueryFilters                - filter construction for every find/update method
-TestAnalyticsPipelines          - pipeline stage assertions
-TestEdgeCases                   - nonexistent, no-unread, empty results
-TestFactoryVariants             - parametrized coverage of all factory classes
 """
 
-from datetime import UTC, datetime, timedelta
-from unittest.mock import Mock
+from datetime import datetime, timedelta
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from app.repositories.notifications import NotificationRepository
 from bson import ObjectId
 from tests.factories.notification_factory import (
     AchievementNotificationFactory,
@@ -36,65 +21,79 @@ from tests.factories.notification_factory import (
     UnreadNotificationFactory,
 )
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Helpers
-# ──────────────────────────────────────────────────────────────────────────────
+
+# ==============================================================================
+# Fixtures
+# ==============================================================================
+@pytest.fixture
+def mock_collection():
+    """Create a mock collection with async-compatible methods."""
+    coll = AsyncMock()
+
+    # Properly async methods
+    coll.find_one = AsyncMock(return_value=None)
+    coll.insert_one = AsyncMock()
+    coll.insert_one.return_value = Mock(inserted_id=ObjectId())
+    coll.insert_many = AsyncMock()
+    coll.insert_many.return_value = Mock(inserted_ids=[ObjectId()])
+    coll.update_one = AsyncMock()
+    coll.update_one.return_value = Mock(modified_count=0, upserted_id=None)
+    coll.update_many = AsyncMock()
+    coll.update_many.return_value = Mock(modified_count=0)
+    coll.delete_one = AsyncMock()
+    coll.delete_one.return_value = Mock(deleted_count=0)
+    coll.delete_many = AsyncMock()
+    coll.delete_many.return_value = Mock(deleted_count=0)
+    coll.count_documents = AsyncMock(return_value=0)
+
+    # find() is synchronous in async driver, returns cursor. cursor.to_list() is async.
+    mock_find_cursor = Mock()
+    mock_find_cursor.to_list = AsyncMock(return_value=[])
+    mock_find_cursor.sort = Mock(return_value=mock_find_cursor)
+    mock_find_cursor.skip = Mock(return_value=mock_find_cursor)
+    mock_find_cursor.limit = Mock(return_value=mock_find_cursor)
+    coll.find = Mock(return_value=mock_find_cursor)
+
+    # aggregate() is async in async driver, returns cursor. cursor.to_list() is async.
+    mock_agg_cursor = Mock()
+    mock_agg_cursor.to_list = AsyncMock(return_value=[])
+    coll.aggregate = AsyncMock(return_value=mock_agg_cursor)
+
+    return coll
 
 
-def _cursor(*docs):
-    """
-    Return a synchronous cursor mock that supports sort/limit/skip chaining
-    and is consumable by list().
-    """
-    cursor = Mock()
-    cursor.sort.return_value = cursor
-    cursor.limit.return_value = cursor
-    cursor.skip.return_value = cursor
-    cursor.__iter__ = Mock(return_value=iter(list(docs)))
-    return cursor
+@pytest.fixture
+def mock_db(mock_collection):
+    """Create a mock database that returns the mock collection."""
+    db = AsyncMock()
+    db.__getitem__.return_value = mock_collection
+    return db
 
 
-def _update_mock(modified_count=1):
-    """Return a mock pymongo UpdateResult."""
-    result = Mock()
-    result.modified_count = modified_count
-    result.upserted_id = None
-    return result
+@pytest.fixture
+def notification_repository(mock_db):
+    """Create a NotificationRepository instance for testing."""
+    return NotificationRepository(mock_db)
 
 
-def _insert_mock(inserted_id=None):
-    """Return a mock pymongo InsertOneResult."""
-    result = Mock()
-    result.inserted_id = inserted_id or ObjectId()
-    return result
+@pytest.fixture
+def sample_notification():
+    """Create a sample notification document."""
+    return {
+        "_id": ObjectId(),
+        "userId": ObjectId(),
+        "type": "course_update",
+        "title": "Test Notification",
+        "body": "Test body",
+        "data": {},
+        "status": {"read": False, "sent": False, "readAt": None, "sentAt": None},
+        "createdAt": datetime.now(),
+    }
 
 
-def _insert_many_mock(inserted_ids=None):
-    """Return a mock pymongo InsertManyResult."""
-    result = Mock()
-    result.inserted_ids = inserted_ids or [ObjectId()]
-    return result
-
-
-def _delete_mock(deleted_count=0):
-    """Return a mock pymongo DeleteResult."""
-    result = Mock()
-    result.deleted_count = deleted_count
-    return result
-
-
-def _make_notification(**kwargs):
-    """Build a notification dict with a pre-assigned _id."""
-    doc = NotificationFactory.build(**kwargs)
-    doc["_id"] = ObjectId()
-    return doc
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestNotificationCreation
-# ──────────────────────────────────────────────────────────────────────────────
-
-
+# ==============================================================================
+# Test Classes
+# ==============================================================================
 class TestNotificationCreation:
     """Tests for creating notifications."""
 
@@ -102,7 +101,6 @@ class TestNotificationCreation:
     async def test_create_notification_success(
         self, notification_repository, mock_collection
     ):
-        """Test creating a single notification."""
         user_id = ObjectId()
         notification_type = "system_alert"
         title = "System Maintenance"
@@ -110,7 +108,7 @@ class TestNotificationCreation:
         data = {"severity": "info"}
 
         inserted_id = ObjectId()
-        mock_collection.insert_one.return_value = _insert_mock(inserted_id)
+        mock_collection.insert_one.return_value = Mock(inserted_id=inserted_id)
 
         result = await notification_repository.create_notification(
             user_id, notification_type, title, body, data
@@ -131,8 +129,7 @@ class TestNotificationCreation:
     async def test_create_notification_timestamp_is_datetime(
         self, notification_repository, mock_collection
     ):
-        """Test that createdAt is a datetime instance."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await notification_repository.create_notification(
             ObjectId(), "reminder", "Title", "Body"
@@ -145,8 +142,7 @@ class TestNotificationCreation:
     async def test_create_notification_data_defaults_to_empty_dict(
         self, notification_repository, mock_collection
     ):
-        """Test that omitting data produces an empty dict."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await notification_repository.create_notification(
             ObjectId(), "reminder", "Title", "Body"
@@ -159,8 +155,7 @@ class TestNotificationCreation:
     async def test_create_notification_with_expiry(
         self, notification_repository, mock_collection
     ):
-        """Test creating notification with expiry date."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await notification_repository.create_notification(
             ObjectId(), "reminder", "Reminder", "Time to study", expires_in_days=7
@@ -174,8 +169,7 @@ class TestNotificationCreation:
     async def test_create_notification_without_expiry_has_no_expires_at(
         self, notification_repository, mock_collection
     ):
-        """Test that omitting expires_in_days leaves expiresAt absent."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await notification_repository.create_notification(
             ObjectId(), "reminder", "Title", "Body"
@@ -188,14 +182,13 @@ class TestNotificationCreation:
     async def test_create_bulk_notifications(
         self, notification_repository, mock_collection
     ):
-        """Test creating notifications for multiple users."""
         user_ids = [ObjectId(), ObjectId(), ObjectId()]
         notification_type = "achievement_unlocked"
         title = "Achievement Unlocked!"
         body = "You earned a new badge"
 
         inserted_ids = [ObjectId(), ObjectId(), ObjectId()]
-        mock_collection.insert_many.return_value = _insert_many_mock(inserted_ids)
+        mock_collection.insert_many.return_value = Mock(inserted_ids=inserted_ids)
 
         results = await notification_repository.create_bulk(
             user_ids, notification_type, title, body
@@ -211,10 +204,9 @@ class TestNotificationCreation:
     async def test_create_bulk_all_docs_have_required_fields(
         self, notification_repository, mock_collection
     ):
-        """Test that every bulk document contains all required fields."""
         user_ids = [ObjectId(), ObjectId()]
-        mock_collection.insert_many.return_value = _insert_many_mock(
-            [ObjectId(), ObjectId()]
+        mock_collection.insert_many.return_value = Mock(
+            inserted_ids=[ObjectId(), ObjectId()]
         )
 
         await notification_repository.create_bulk(user_ids, "reminder", "Title", "Body")
@@ -236,10 +228,9 @@ class TestNotificationCreation:
     async def test_create_bulk_with_expiry(
         self, notification_repository, mock_collection
     ):
-        """Test bulk creating notifications with expiry."""
         user_ids = [ObjectId(), ObjectId()]
-        mock_collection.insert_many.return_value = _insert_many_mock(
-            [ObjectId(), ObjectId()]
+        mock_collection.insert_many.return_value = Mock(
+            inserted_ids=[ObjectId(), ObjectId()]
         )
 
         await notification_repository.create_bulk(
@@ -254,7 +245,6 @@ class TestNotificationCreation:
     async def test_create_bulk_empty_list(
         self, notification_repository, mock_collection
     ):
-        """Test bulk creating with empty user list."""
         results = await notification_repository.create_bulk([], "type", "title", "body")
 
         assert results == []
@@ -275,8 +265,7 @@ class TestNotificationCreation:
     async def test_create_notification_all_valid_types(
         self, notification_repository, mock_collection, notification_type
     ):
-        """Test that all valid notification types are stored verbatim."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await notification_repository.create_notification(
             ObjectId(), notification_type, "Title", "Body"
@@ -286,11 +275,6 @@ class TestNotificationCreation:
         assert called_doc["type"] == notification_type
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestNotificationRetrieval
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestNotificationRetrieval:
     """Tests for retrieving notifications."""
 
@@ -298,9 +282,8 @@ class TestNotificationRetrieval:
     async def test_find_by_user(
         self, notification_repository, mock_collection, sample_notification
     ):
-        """Test finding notifications for a user."""
         user_id = sample_notification["userId"]
-        mock_collection.find.return_value = _cursor(sample_notification)
+        mock_collection.find.return_value.to_list.return_value = [sample_notification]
 
         results = await notification_repository.find_by_user(user_id, limit=50)
 
@@ -313,9 +296,8 @@ class TestNotificationRetrieval:
     async def test_find_by_user_include_read(
         self, notification_repository, mock_collection, sample_notification
     ):
-        """Test finding notifications including read ones."""
         user_id = sample_notification["userId"]
-        mock_collection.find.return_value = _cursor(sample_notification)
+        mock_collection.find.return_value.to_list.return_value = [sample_notification]
 
         await notification_repository.find_by_user(user_id, include_read=True)
 
@@ -326,10 +308,9 @@ class TestNotificationRetrieval:
     async def test_find_by_user_with_before_filter(
         self, notification_repository, mock_collection, sample_notification
     ):
-        """Test finding notifications created before a given datetime."""
         user_id = sample_notification["userId"]
-        before = datetime.now(UTC)
-        mock_collection.find.return_value = _cursor(sample_notification)
+        before = datetime.now()
+        mock_collection.find.return_value.to_list.return_value = [sample_notification]
 
         await notification_repository.find_by_user(user_id, before=before)
 
@@ -341,9 +322,8 @@ class TestNotificationRetrieval:
     async def test_find_by_user_no_before_filter_when_omitted(
         self, notification_repository, mock_collection, sample_notification
     ):
-        """Test that omitting before does not add createdAt to the filter."""
         user_id = sample_notification["userId"]
-        mock_collection.find.return_value = _cursor(sample_notification)
+        mock_collection.find.return_value.to_list.return_value = [sample_notification]
 
         await notification_repository.find_by_user(user_id)
 
@@ -352,8 +332,7 @@ class TestNotificationRetrieval:
 
     @pytest.mark.asyncio
     async def test_find_by_user_empty(self, notification_repository, mock_collection):
-        """Test finding notifications for user with none."""
-        mock_collection.find.return_value = _cursor()
+        mock_collection.find.return_value.to_list.return_value = []
 
         results = await notification_repository.find_by_user(ObjectId())
 
@@ -361,7 +340,6 @@ class TestNotificationRetrieval:
 
     @pytest.mark.asyncio
     async def test_find_unread_count(self, notification_repository, mock_collection):
-        """Test getting unread notification count."""
         user_id = ObjectId()
         mock_collection.count_documents.return_value = 5
 
@@ -376,7 +354,6 @@ class TestNotificationRetrieval:
     async def test_find_unread_count_zero(
         self, notification_repository, mock_collection
     ):
-        """Test unread count when all notifications are read."""
         mock_collection.count_documents.return_value = 0
 
         count = await notification_repository.find_unread_count(ObjectId())
@@ -385,11 +362,10 @@ class TestNotificationRetrieval:
 
     @pytest.mark.asyncio
     async def test_find_unsent(self, notification_repository, mock_collection):
-        """Test finding unsent notifications."""
         unsent = NotificationFactory.build(
             status={"read": False, "readAt": None, "sent": False, "sentAt": None}
         )
-        mock_collection.find.return_value = _cursor(unsent)
+        mock_collection.find.return_value.to_list.return_value = [unsent]
 
         results = await notification_repository.find_unsent(limit=100)
 
@@ -399,8 +375,7 @@ class TestNotificationRetrieval:
 
     @pytest.mark.asyncio
     async def test_find_unsent_empty(self, notification_repository, mock_collection):
-        """Test finding unsent notifications when all have been sent."""
-        mock_collection.find.return_value = _cursor()
+        mock_collection.find.return_value.to_list.return_value = []
 
         results = await notification_repository.find_unsent()
 
@@ -408,12 +383,11 @@ class TestNotificationRetrieval:
 
     @pytest.mark.asyncio
     async def test_find_expiring_soon(self, notification_repository, mock_collection):
-        """Test finding notifications that expire soon."""
         expiring = NotificationFactory.build(
-            expiresAt=datetime.now(UTC) + timedelta(days=2),
+            expiresAt=datetime.now() + timedelta(days=2),
             status={"read": False, "readAt": None, "sent": True, "sentAt": None},
         )
-        mock_collection.find.return_value = _cursor(expiring)
+        mock_collection.find.return_value.to_list.return_value = [expiring]
 
         results = await notification_repository.find_expiring_soon(
             days_threshold=3, limit=100
@@ -425,8 +399,7 @@ class TestNotificationRetrieval:
     async def test_find_expiring_soon_filter(
         self, notification_repository, mock_collection
     ):
-        """Test that find_expiring_soon uses a $gte/$lte window and excludes read."""
-        mock_collection.find.return_value = _cursor()
+        mock_collection.find.return_value.to_list.return_value = []
 
         await notification_repository.find_expiring_soon(days_threshold=7)
 
@@ -436,20 +409,16 @@ class TestNotificationRetrieval:
         assert called_filter["status.read"] is False
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestNotificationStatus
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestNotificationStatus:
     """Tests for notification status updates."""
 
     @pytest.mark.asyncio
     async def test_mark_as_read(self, notification_repository, mock_collection):
-        """Test marking a notification as read."""
         notification_id = ObjectId()
         user_id = ObjectId()
-        mock_collection.update_one.return_value = _update_mock()
+        mock_collection.update_one.return_value = Mock(
+            modified_count=1, upserted_id=None
+        )
 
         result = await notification_repository.mark_as_read(notification_id, user_id)
 
@@ -462,8 +431,9 @@ class TestNotificationStatus:
     async def test_mark_as_read_readat_is_datetime(
         self, notification_repository, mock_collection
     ):
-        """Test that mark_as_read writes a datetime to status.readAt."""
-        mock_collection.update_one.return_value = _update_mock()
+        mock_collection.update_one.return_value = Mock(
+            modified_count=1, upserted_id=None
+        )
 
         await notification_repository.mark_as_read(ObjectId())
 
@@ -474,10 +444,11 @@ class TestNotificationStatus:
     async def test_mark_as_read_filter_includes_user_id_when_provided(
         self, notification_repository, mock_collection
     ):
-        """Test that mark_as_read adds userId to the filter when provided."""
         notification_id = ObjectId()
         user_id = ObjectId()
-        mock_collection.update_one.return_value = _update_mock()
+        mock_collection.update_one.return_value = Mock(
+            modified_count=1, upserted_id=None
+        )
 
         await notification_repository.mark_as_read(notification_id, user_id)
 
@@ -489,8 +460,9 @@ class TestNotificationStatus:
     async def test_mark_as_read_no_user_filter_when_omitted(
         self, notification_repository, mock_collection
     ):
-        """Test that mark_as_read omits userId from the filter when not provided."""
-        mock_collection.update_one.return_value = _update_mock()
+        mock_collection.update_one.return_value = Mock(
+            modified_count=1, upserted_id=None
+        )
 
         await notification_repository.mark_as_read(ObjectId())
 
@@ -499,9 +471,8 @@ class TestNotificationStatus:
 
     @pytest.mark.asyncio
     async def test_mark_all_as_read(self, notification_repository, mock_collection):
-        """Test marking all notifications for a user as read."""
         user_id = ObjectId()
-        mock_collection.update_many.return_value = _update_mock(modified_count=10)
+        mock_collection.update_many.return_value = Mock(modified_count=10)
 
         count = await notification_repository.mark_all_as_read(user_id)
 
@@ -514,8 +485,7 @@ class TestNotificationStatus:
     async def test_mark_all_as_read_sets_read_true(
         self, notification_repository, mock_collection
     ):
-        """Test that mark_all_as_read sets status.read to True in the update."""
-        mock_collection.update_many.return_value = _update_mock()
+        mock_collection.update_many.return_value = Mock(modified_count=1)
 
         await notification_repository.mark_all_as_read(ObjectId())
 
@@ -525,9 +495,10 @@ class TestNotificationStatus:
 
     @pytest.mark.asyncio
     async def test_mark_as_sent(self, notification_repository, mock_collection):
-        """Test marking a notification as sent."""
         notification_id = ObjectId()
-        mock_collection.update_one.return_value = _update_mock()
+        mock_collection.update_one.return_value = Mock(
+            modified_count=1, upserted_id=None
+        )
 
         result = await notification_repository.mark_as_sent(notification_id)
 
@@ -540,8 +511,9 @@ class TestNotificationStatus:
     async def test_mark_as_sent_sentat_is_datetime(
         self, notification_repository, mock_collection
     ):
-        """Test that mark_as_sent writes a datetime to status.sentAt."""
-        mock_collection.update_one.return_value = _update_mock()
+        mock_collection.update_one.return_value = Mock(
+            modified_count=1, upserted_id=None
+        )
 
         await notification_repository.mark_as_sent(ObjectId())
 
@@ -550,9 +522,8 @@ class TestNotificationStatus:
 
     @pytest.mark.asyncio
     async def test_mark_bulk_as_sent(self, notification_repository, mock_collection):
-        """Test marking multiple notifications as sent."""
         notification_ids = [ObjectId(), ObjectId(), ObjectId()]
-        mock_collection.update_many.return_value = _update_mock(modified_count=3)
+        mock_collection.update_many.return_value = Mock(modified_count=3)
 
         count = await notification_repository.mark_bulk_as_sent(notification_ids)
 
@@ -564,19 +535,13 @@ class TestNotificationStatus:
     async def test_mark_bulk_as_sent_sets_sent_true(
         self, notification_repository, mock_collection
     ):
-        """Test that mark_bulk_as_sent sets status.sent to True."""
-        mock_collection.update_many.return_value = _update_mock()
+        mock_collection.update_many.return_value = Mock(modified_count=1)
 
         await notification_repository.mark_bulk_as_sent([ObjectId()])
 
         called_update = mock_collection.update_many.call_args[0][1]
         assert called_update["$set"]["status.sent"] is True
         assert "status.sentAt" in called_update["$set"]
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestNotificationCleanup
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestNotificationCleanup:
@@ -586,9 +551,8 @@ class TestNotificationCleanup:
     async def test_delete_read_notifications(
         self, notification_repository, mock_collection
     ):
-        """Test deleting read notifications older than threshold."""
         user_id = ObjectId()
-        mock_collection.delete_many.return_value = _delete_mock(deleted_count=15)
+        mock_collection.delete_many.return_value = Mock(deleted_count=15)
 
         count = await notification_repository.delete_read_notifications(
             user_id=user_id, older_than_days=30
@@ -604,8 +568,7 @@ class TestNotificationCleanup:
     async def test_delete_read_notifications_global(
         self, notification_repository, mock_collection
     ):
-        """Test deleting read notifications globally (all users)."""
-        mock_collection.delete_many.return_value = _delete_mock(deleted_count=50)
+        mock_collection.delete_many.return_value = Mock(deleted_count=50)
 
         count = await notification_repository.delete_read_notifications(
             older_than_days=30
@@ -619,8 +582,7 @@ class TestNotificationCleanup:
     async def test_delete_read_notifications_uses_lt_cutoff(
         self, notification_repository, mock_collection
     ):
-        """Test that the readAt cutoff uses $lt."""
-        mock_collection.delete_many.return_value = _delete_mock()
+        mock_collection.delete_many.return_value = Mock(deleted_count=0)
 
         await notification_repository.delete_read_notifications(older_than_days=7)
 
@@ -632,8 +594,7 @@ class TestNotificationCleanup:
     async def test_delete_read_notifications_respects_days_parameter(
         self, notification_repository, mock_collection, older_than_days
     ):
-        """Test that different older_than_days values produce a valid cutoff datetime."""
-        mock_collection.delete_many.return_value = _delete_mock()
+        mock_collection.delete_many.return_value = Mock(deleted_count=0)
 
         await notification_repository.delete_read_notifications(
             older_than_days=older_than_days
@@ -644,8 +605,7 @@ class TestNotificationCleanup:
 
     @pytest.mark.asyncio
     async def test_cleanup_expired(self, notification_repository, mock_collection):
-        """Test cleaning up expired notifications."""
-        mock_collection.delete_many.return_value = _delete_mock(deleted_count=25)
+        mock_collection.delete_many.return_value = Mock(deleted_count=25)
 
         count = await notification_repository.cleanup_expired()
 
@@ -658,8 +618,7 @@ class TestNotificationCleanup:
     async def test_cleanup_expired_uses_lt_now(
         self, notification_repository, mock_collection
     ):
-        """Test that cleanup_expired uses $lt with a current datetime."""
-        mock_collection.delete_many.return_value = _delete_mock()
+        mock_collection.delete_many.return_value = Mock(deleted_count=0)
 
         await notification_repository.cleanup_expired()
 
@@ -670,17 +629,11 @@ class TestNotificationCleanup:
     async def test_cleanup_expired_zero_deleted(
         self, notification_repository, mock_collection
     ):
-        """Test cleanup when no notifications have expired."""
-        mock_collection.delete_many.return_value = _delete_mock(deleted_count=0)
+        mock_collection.delete_many.return_value = Mock(deleted_count=0)
 
         count = await notification_repository.cleanup_expired()
 
         assert count == 0
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestNotificationAnalytics
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestNotificationAnalytics:
@@ -690,7 +643,6 @@ class TestNotificationAnalytics:
     async def test_get_notification_stats(
         self, notification_repository, mock_collection
     ):
-        """Test getting notification statistics."""
         expected_results = [
             {
                 "type": "course_update",
@@ -707,7 +659,7 @@ class TestNotificationAnalytics:
                 "read_rate": 70.0,
             },
         ]
-        mock_collection.aggregate.return_value = _cursor(*expected_results)
+        mock_collection.aggregate.return_value.to_list.return_value = expected_results
 
         stats = await notification_repository.get_notification_stats(days=30)
 
@@ -721,12 +673,11 @@ class TestNotificationAnalytics:
     async def test_get_notification_stats_for_user(
         self, notification_repository, mock_collection
     ):
-        """Test getting notification stats for specific user."""
         user_id = ObjectId()
 
-        mock_collection.aggregate.return_value = _cursor(
+        mock_collection.aggregate.return_value.to_list.return_value = [
             {"type": "reminder", "total": 10, "read": 8, "unread": 2, "read_rate": 80.0}
-        )
+        ]
 
         stats = await notification_repository.get_notification_stats(
             user_id=user_id, days=30
@@ -739,9 +690,8 @@ class TestNotificationAnalytics:
     async def test_get_notification_stats_pipeline_match_scopes_to_user(
         self, notification_repository, mock_collection
     ):
-        """Test that the stats pipeline match stage includes userId when provided."""
         user_id = ObjectId()
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await notification_repository.get_notification_stats(user_id=user_id, days=30)
 
@@ -753,8 +703,7 @@ class TestNotificationAnalytics:
     async def test_get_notification_stats_pipeline_no_user_filter_when_omitted(
         self, notification_repository, mock_collection
     ):
-        """Test that the stats pipeline match has no userId when user_id is omitted."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await notification_repository.get_notification_stats(days=30)
 
@@ -766,8 +715,7 @@ class TestNotificationAnalytics:
     async def test_get_notification_stats_pipeline_sorted_by_total(
         self, notification_repository, mock_collection
     ):
-        """Test that the pipeline sorts by total descending."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await notification_repository.get_notification_stats(days=30)
 
@@ -779,8 +727,7 @@ class TestNotificationAnalytics:
     async def test_get_notification_stats_no_data(
         self, notification_repository, mock_collection
     ):
-        """Test notification stats with no data."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         stats = await notification_repository.get_notification_stats(days=30)
 
@@ -793,10 +740,9 @@ class TestNotificationAnalytics:
     async def test_get_notification_stats_overall_read_rate_calculation(
         self, notification_repository, mock_collection
     ):
-        """Test that overall_read_rate is calculated as (read/total)*100."""
-        mock_collection.aggregate.return_value = _cursor(
+        mock_collection.aggregate.return_value.to_list.return_value = [
             {"type": "reminder", "total": 4, "read": 1, "unread": 3, "read_rate": 25.0}
-        )
+        ]
 
         stats = await notification_repository.get_notification_stats(days=30)
 
@@ -807,8 +753,7 @@ class TestNotificationAnalytics:
     async def test_get_notification_stats_respects_days_parameter(
         self, notification_repository, mock_collection, days
     ):
-        """Test that the stats pipeline uses a $gte cutoff matching the days window."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await notification_repository.get_notification_stats(days=days)
 
@@ -818,7 +763,6 @@ class TestNotificationAnalytics:
 
     @pytest.mark.asyncio
     async def test_get_daily_breakdown(self, notification_repository, mock_collection):
-        """Test getting daily notification breakdown."""
         expected_results = [
             {
                 "_id": "2024-01-15",
@@ -831,7 +775,7 @@ class TestNotificationAnalytics:
                 "by_type": [{"type": "course_update", "count": 20}],
             },
         ]
-        mock_collection.aggregate.return_value = _cursor(*expected_results)
+        mock_collection.aggregate.return_value.to_list.return_value = expected_results
 
         breakdown = await notification_repository.get_daily_breakdown(days=30)
 
@@ -843,8 +787,7 @@ class TestNotificationAnalytics:
     async def test_get_daily_breakdown_sorted_ascending(
         self, notification_repository, mock_collection
     ):
-        """Test that daily breakdown is sorted oldest-first."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await notification_repository.get_daily_breakdown(days=30)
 
@@ -857,19 +800,13 @@ class TestNotificationAnalytics:
     async def test_get_daily_breakdown_respects_days_parameter(
         self, notification_repository, mock_collection, days
     ):
-        """Test that the daily breakdown pipeline uses a $gte cutoff for the window."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         await notification_repository.get_daily_breakdown(days=days)
 
         pipeline = mock_collection.aggregate.call_args[0][0]
         cutoff = pipeline[0]["$match"]["createdAt"]["$gte"]
         assert isinstance(cutoff, datetime)
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestDocumentStructure
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestDocumentStructure:
@@ -879,8 +816,7 @@ class TestDocumentStructure:
     async def test_created_document_has_all_required_fields(
         self, notification_repository, mock_collection
     ):
-        """Test that every required top-level field is present."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await notification_repository.create_notification(
             ObjectId(), "reminder", "Title", "Body"
@@ -894,8 +830,7 @@ class TestDocumentStructure:
     async def test_created_document_status_has_read_and_sent(
         self, notification_repository, mock_collection
     ):
-        """Test that the status sub-document contains read and sent fields."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await notification_repository.create_notification(
             ObjectId(), "reminder", "Title", "Body"
@@ -907,34 +842,25 @@ class TestDocumentStructure:
 
     @pytest.mark.asyncio
     async def test_factory_document_has_required_keys(self):
-        """Test that NotificationFactory.build() produces a document with all required keys."""
         doc = NotificationFactory.build()
         for field in ("userId", "type", "title", "body", "data", "status", "createdAt"):
             assert field in doc, f"Missing field: {field}"
 
     @pytest.mark.asyncio
     async def test_factory_status_has_required_keys(self):
-        """Test that the factory status sub-document has read, sent, readAt, sentAt."""
         doc = NotificationFactory.build()
         for field in ("read", "sent", "readAt", "sentAt"):
             assert field in doc["status"], f"Missing status field: {field}"
 
     def test_unread_factory_status_read_is_false(self):
-        """Test that UnreadNotificationFactory produces status.read=False."""
         doc = UnreadNotificationFactory.build()
         assert doc["status"]["read"] is False
         assert doc["status"]["sent"] is True
 
     def test_read_factory_status_read_is_true(self):
-        """Test that ReadNotificationFactory produces status.read=True."""
         doc = ReadNotificationFactory.build()
         assert doc["status"]["read"] is True
         assert doc["status"]["readAt"] is not None
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestQueryFilters
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestQueryFilters:
@@ -944,9 +870,8 @@ class TestQueryFilters:
     async def test_find_by_user_scopes_to_user(
         self, notification_repository, mock_collection
     ):
-        """Test that find_by_user always scopes the query to the given userId."""
         user_id = ObjectId()
-        mock_collection.find.return_value = _cursor()
+        mock_collection.find.return_value.to_list.return_value = []
 
         await notification_repository.find_by_user(user_id)
 
@@ -957,7 +882,6 @@ class TestQueryFilters:
     async def test_find_unread_count_filter(
         self, notification_repository, mock_collection
     ):
-        """Test that find_unread_count filters on userId and status.read=False."""
         user_id = ObjectId()
         mock_collection.count_documents.return_value = 0
 
@@ -969,8 +893,7 @@ class TestQueryFilters:
 
     @pytest.mark.asyncio
     async def test_find_unsent_filter(self, notification_repository, mock_collection):
-        """Test that find_unsent filters on status.sent=False."""
-        mock_collection.find.return_value = _cursor()
+        mock_collection.find.return_value.to_list.return_value = []
 
         await notification_repository.find_unsent()
 
@@ -981,9 +904,10 @@ class TestQueryFilters:
     async def test_mark_as_read_targets_correct_id(
         self, notification_repository, mock_collection
     ):
-        """Test that mark_as_read uses the notification _id in the filter."""
         notification_id = ObjectId()
-        mock_collection.update_one.return_value = _update_mock()
+        mock_collection.update_one.return_value = Mock(
+            modified_count=1, upserted_id=None
+        )
 
         await notification_repository.mark_as_read(notification_id)
 
@@ -994,9 +918,8 @@ class TestQueryFilters:
     async def test_mark_all_as_read_filter_targets_unread_for_user(
         self, notification_repository, mock_collection
     ):
-        """Test that mark_all_as_read targets only unread docs for the given user."""
         user_id = ObjectId()
-        mock_collection.update_many.return_value = _update_mock()
+        mock_collection.update_many.return_value = Mock(modified_count=1)
 
         await notification_repository.mark_all_as_read(user_id)
 
@@ -1008,9 +931,8 @@ class TestQueryFilters:
     async def test_mark_bulk_as_sent_uses_in_operator(
         self, notification_repository, mock_collection
     ):
-        """Test that mark_bulk_as_sent uses $in for the list of IDs."""
         ids = [ObjectId(), ObjectId()]
-        mock_collection.update_many.return_value = _update_mock()
+        mock_collection.update_many.return_value = Mock(modified_count=1)
 
         await notification_repository.mark_bulk_as_sent(ids)
 
@@ -1022,18 +944,12 @@ class TestQueryFilters:
     async def test_delete_read_notifications_filters_on_status_read(
         self, notification_repository, mock_collection
     ):
-        """Test that delete_read_notifications only targets read notifications."""
-        mock_collection.delete_many.return_value = _delete_mock()
+        mock_collection.delete_many.return_value = Mock(deleted_count=0)
 
         await notification_repository.delete_read_notifications()
 
         called_filter = mock_collection.delete_many.call_args[0][0]
         assert called_filter["status.read"] is True
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestEdgeCases
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestEdgeCases:
@@ -1043,8 +959,9 @@ class TestEdgeCases:
     async def test_mark_as_read_nonexistent(
         self, notification_repository, mock_collection
     ):
-        """Test marking non-existent notification as read."""
-        mock_collection.update_one.return_value = _update_mock(modified_count=0)
+        mock_collection.update_one.return_value = Mock(
+            modified_count=0, upserted_id=None
+        )
 
         result = await notification_repository.mark_as_read(ObjectId())
 
@@ -1054,8 +971,9 @@ class TestEdgeCases:
     async def test_mark_as_sent_nonexistent(
         self, notification_repository, mock_collection
     ):
-        """Test marking non-existent notification as sent."""
-        mock_collection.update_one.return_value = _update_mock(modified_count=0)
+        mock_collection.update_one.return_value = Mock(
+            modified_count=0, upserted_id=None
+        )
 
         result = await notification_repository.mark_as_sent(ObjectId())
 
@@ -1065,8 +983,7 @@ class TestEdgeCases:
     async def test_mark_all_as_read_no_unread(
         self, notification_repository, mock_collection
     ):
-        """Test marking all as read when none are unread."""
-        mock_collection.update_many.return_value = _update_mock(modified_count=0)
+        mock_collection.update_many.return_value = Mock(modified_count=0)
 
         count = await notification_repository.mark_all_as_read(ObjectId())
 
@@ -1074,8 +991,7 @@ class TestEdgeCases:
 
     @pytest.mark.asyncio
     async def test_find_by_user_empty(self, notification_repository, mock_collection):
-        """Test finding notifications for user with none."""
-        mock_collection.find.return_value = _cursor()
+        mock_collection.find.return_value.to_list.return_value = []
 
         results = await notification_repository.find_by_user(ObjectId())
 
@@ -1085,8 +1001,7 @@ class TestEdgeCases:
     async def test_get_notification_stats_no_data(
         self, notification_repository, mock_collection
     ):
-        """Test notification stats with no data."""
-        mock_collection.aggregate.return_value = _cursor()
+        mock_collection.aggregate.return_value.to_list.return_value = []
 
         stats = await notification_repository.get_notification_stats(days=30)
 
@@ -1099,8 +1014,7 @@ class TestEdgeCases:
     async def test_create_notification_with_large_expiry(
         self, notification_repository, mock_collection
     ):
-        """Test creating notification with a very long expiry window."""
-        mock_collection.insert_one.return_value = _insert_mock()
+        mock_collection.insert_one.return_value = Mock(inserted_id=ObjectId())
 
         await notification_repository.create_notification(
             ObjectId(), "system_alert", "Title", "Body", expires_in_days=365
@@ -1114,8 +1028,7 @@ class TestEdgeCases:
     async def test_delete_read_notifications_zero_deleted(
         self, notification_repository, mock_collection
     ):
-        """Test delete_read_notifications returns 0 when nothing matches."""
-        mock_collection.delete_many.return_value = _delete_mock(deleted_count=0)
+        mock_collection.delete_many.return_value = Mock(deleted_count=0)
 
         count = await notification_repository.delete_read_notifications()
 
@@ -1125,8 +1038,7 @@ class TestEdgeCases:
     async def test_find_expiring_soon_empty(
         self, notification_repository, mock_collection
     ):
-        """Test find_expiring_soon returns empty list when nothing is expiring."""
-        mock_collection.find.return_value = _cursor()
+        mock_collection.find.return_value.to_list.return_value = []
 
         results = await notification_repository.find_expiring_soon()
 
@@ -1136,23 +1048,16 @@ class TestEdgeCases:
     async def test_mark_bulk_as_sent_empty_list(
         self, notification_repository, mock_collection
     ):
-        """Test mark_bulk_as_sent with an empty list of IDs."""
-        mock_collection.update_many.return_value = _update_mock(modified_count=0)
+        mock_collection.update_many.return_value = Mock(modified_count=0)
 
         count = await notification_repository.mark_bulk_as_sent([])
 
         assert count == 0
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestFactoryVariants
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestFactoryVariants:
     """
     Parametrized coverage of all specialised factory classes.
-
     Verifies that each factory produces a document with the correct type,
     required keys, and that the document can be round-tripped through
     create_notification without error.
@@ -1169,7 +1074,6 @@ class TestFactoryVariants:
         ],
     )
     def test_factory_produces_correct_type(self, factory, expected_type):
-        """Test that each factory builds a document with the correct notification type."""
         doc = factory.build()
         assert doc["type"] == expected_type
 
@@ -1187,7 +1091,6 @@ class TestFactoryVariants:
         ],
     )
     def test_factory_document_has_required_keys(self, factory):
-        """Test that every factory produces a document with all required top-level keys."""
         doc = factory.build()
         for field in ("userId", "type", "title", "body", "status", "createdAt"):
             assert field in doc, f"{factory.__name__} missing field: {field}"
@@ -1206,20 +1109,17 @@ class TestFactoryVariants:
         ],
     )
     def test_factory_status_has_required_keys(self, factory):
-        """Test that every factory's status sub-document has read and sent."""
         doc = factory.build()
         assert "read" in doc["status"], f"{factory.__name__} status missing 'read'"
         assert "sent" in doc["status"], f"{factory.__name__} status missing 'sent'"
 
     def test_unread_factory_status_is_correct(self):
-        """Test UnreadNotificationFactory sets read=False, sent=True."""
         doc = UnreadNotificationFactory.build()
         assert doc["status"]["read"] is False
         assert doc["status"]["sent"] is True
         assert doc["status"]["readAt"] is None
 
     def test_read_factory_status_is_correct(self):
-        """Test ReadNotificationFactory sets read=True with a readAt datetime."""
         doc = ReadNotificationFactory.build()
         assert doc["status"]["read"] is True
         assert isinstance(doc["status"]["readAt"], datetime)
@@ -1237,10 +1137,9 @@ class TestFactoryVariants:
     async def test_factory_document_survives_round_trip_through_create_notification(
         self, notification_repository, mock_collection, factory, notification_type
     ):
-        """Test that each factory doc's fields can drive create_notification without error."""
         doc = factory.build()
         inserted_id = ObjectId()
-        mock_collection.insert_one.return_value = _insert_mock(inserted_id)
+        mock_collection.insert_one.return_value = Mock(inserted_id=inserted_id)
 
         result = await notification_repository.create_notification(
             doc["userId"],

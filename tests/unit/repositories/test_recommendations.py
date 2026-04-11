@@ -80,12 +80,19 @@ def sample_recs_list():
 
 
 def _cursor(*docs):
-    """Return a synchronous cursor mock that supports sort/limit/skip chaining."""
-    cursor = Mock()
-    cursor.sort.return_value = cursor
-    cursor.limit.return_value = cursor
-    cursor.skip.return_value = cursor
-    cursor.__iter__ = Mock(return_value=iter(list(docs)))
+    """
+    Return an asynchronous cursor mock.
+
+    The cursor is an AsyncMock so it can be awaited in base.py's aggregate method.
+    to_list is defined as an asynchronous function returning the list of docs.
+    """
+    cursor = AsyncMock()
+
+    # Define to_list as a coroutine function that returns the docs
+    async def _to_list(*args, **kwargs):
+        return list(docs)
+
+    cursor.to_list = _to_list
     return cursor
 
 

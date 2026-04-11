@@ -1,30 +1,11 @@
 """
 Unit tests for AchievementRepository.
-
 Tests all achievement operations including progress tracking,
 earned achievements, leaderboards, and gamification features.
-
-Test classes
-────────────
-TestAchievementFindMethods      - find_by_user, find_in_progress, find_by_type,
-                                  find_recent_earned
-TestAchievementProgress         - track_progress, mark_earned, create_achievement
-TestProgressCalculations        - percentComplete math, overshoot clamping,
-                                  zero-target guard, large increment
-TestAchievementValidation       - document field structure, defaults, optional fields
-TestAchievementStats            - get_user_stats, get_leaderboard,
-                                  get_achievement_stats
-TestLeaderboardBehaviour        - ranking order, type filter, limit enforcement
-TestEdgeCases                   - negative increment, all tiers, empty results,
-                                  custom metadata
-TestConcurrentProgress          - mixed earned/unearned state in one call,
-                                  multiple completions in one call
-TestAchievementTypes            - course_completion, streak_achiever end-to-end
-TestFactoryVariants             - parametrized coverage of all factory specialisations
 """
 
-from datetime import UTC, datetime
-from unittest.mock import Mock
+from datetime import datetime
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from bson import ObjectId
@@ -38,41 +19,25 @@ from tests.factories.achievement_factory import (
     StreakAchieverAchievementFactory,
 )
 
-# ──────────────────────────────────────────────────────────────────────────────
+
+# ==============================================================================
 # Helpers
-# ──────────────────────────────────────────────────────────────────────────────
-
-
+# ==============================================================================
 def _cursor(*docs):
     """
-    Return a synchronous cursor mock that supports sort/limit/skip chaining
-    and is consumable by list().
-
-    base.Repository.find_many does:
-        cursor = collection.find(filter, projection)
-        cursor = cursor.sort(sort)
-        cursor = cursor.limit(limit)
-        documents = list(cursor)
-
-    Each chained method must return the cursor itself so the chain works,
-    and __iter__ must be set so list() can consume it.
+    Return a mock cursor that supports sort/limit/skip chaining
+    and async consumption via to_list(), matching base.py's find_many.
     """
     cursor = Mock()
     cursor.sort.return_value = cursor
     cursor.limit.return_value = cursor
     cursor.skip.return_value = cursor
-    cursor.__iter__ = Mock(return_value=iter(list(docs)))
+    cursor.to_list = AsyncMock(return_value=list(docs))
     return cursor
 
 
 def _update_mock(modified_count=1):
-    """
-    Return a mock pymongo UpdateResult.
-
-    Eliminates the three-line mock_result boilerplate repeated throughout
-    update_one tests.  Both modified_count and upserted_id must be present
-    because base.Repository.update_one reads both attributes.
-    """
+    """Return a mock pymongo UpdateResult."""
     result = Mock()
     result.modified_count = modified_count
     result.upserted_id = None
@@ -80,24 +45,14 @@ def _update_mock(modified_count=1):
 
 
 def _insert_mock(inserted_id=None):
-    """
-    Return a mock pymongo InsertOneResult.
-
-    Eliminates the two-line mock_result boilerplate repeated throughout
-    insert_one tests.
-    """
+    """Return a mock pymongo InsertOneResult."""
     result = Mock()
     result.inserted_id = inserted_id or ObjectId()
     return result
 
 
 def _make_achievement(current, target, earned_at=None):
-    """
-    Build an in-progress or earned achievement dict with a pre-assigned _id.
-
-    Convenience wrapper so individual tests do not have to repeat the
-    AchievementFactory.build + _id assignment pattern every time.
-    """
+    """Build an in-progress or earned achievement dict with a pre-assigned _id."""
     ach = AchievementFactory.build(
         progress={
             "current": current,
@@ -110,11 +65,68 @@ def _make_achievement(current, target, earned_at=None):
     return ach
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestAchievementFindMethods
-# ──────────────────────────────────────────────────────────────────────────────
+# ==============================================================================
+# Fixtures
+# ==============================================================================
+@pytest.fixture
+def mock_collection():
+    """Create a mock collection with async-compatible methods."""
+    coll = AsyncMock()
+
+    # Properly async methods
+    coll.find_one = AsyncMock(return_value=None)
+    coll.insert_one = AsyncMock()
+    coll.insert_one.return_value = _insert_mock()
+    coll.update_one = AsyncMock()
+    coll.update_one.return_value = _update_mock()
+    coll.update_many = AsyncMock()
+    coll.update_many.return_value = _update_mock()
+    coll.count_documents = AsyncMock(return_value=0)
+    coll.delete_many = AsyncMock()
+    coll.delete_many.return_value = Mock(deleted_count=0)
+
+    # find() is synchronous in async driver, returns cursor. cursor.to_list() is async.
+    coll.find = Mock(return_value=_cursor())
+
+    # aggregate() is asynchronous in async driver, returns cursor. cursor.to_list() is async.
+    mock_agg_cursor = Mock()
+    mock_agg_cursor.to_list = AsyncMock(return_value=[])
+    coll.aggregate = AsyncMock(return_value=mock_agg_cursor)
+
+    return coll
 
 
+@pytest.fixture
+def mock_db(mock_collection):
+    """Create a mock database that returns the mock collection."""
+    db = AsyncMock()
+    db.__getitem__.return_value = mock_collection
+    return db
+
+
+@pytest.fixture
+def achievement_repository(mock_db):
+    """Create an AchievementRepository instance for testing."""
+    from app.repositories.achievements import AchievementRepository
+
+    return AchievementRepository(mock_db)
+
+
+@pytest.fixture
+def sample_achievement():
+    """Create a sample in-progress achievement."""
+    return _make_achievement(current=2, target=5, earned_at=None)
+
+
+@pytest.fixture
+def sample_earned_achievement():
+    """Create a sample earned achievement."""
+    return _make_achievement(current=5, target=5, earned_at=datetime.now())
+
+
+# ==============================================================================
+# Test Classes
+# ==============================================================================
 class TestAchievementFindMethods:
     """Tests for specialized find methods."""
 
@@ -143,7 +155,6 @@ class TestAchievementFindMethods:
 
         await achievement_repository.find_by_user(user_id, earned_only=True)
 
-        # find_many passes sort=[("earnedAt", -1)] to the cursor
         assert mock_collection.find.return_value.sort.called
         sort_arg = mock_collection.find.return_value.sort.call_args[0][0]
         assert sort_arg == [("earnedAt", -1)]
@@ -281,11 +292,6 @@ class TestAchievementFindMethods:
 
         called_filter = mock_collection.find.call_args[0][0]
         assert "userId" not in called_filter
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestAchievementProgress
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestAchievementProgress:
@@ -471,11 +477,6 @@ class TestAchievementProgress:
         assert "progress" not in called_doc
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestProgressCalculations
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestProgressCalculations:
     """Tests for progress math: percentComplete, clamping, and edge values."""
 
@@ -609,11 +610,6 @@ class TestProgressCalculations:
         assert progress_update["$set"]["progress.current"] == 5
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestAchievementValidation
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestAchievementValidation:
     """Tests for document field structure, defaults, and optional fields."""
 
@@ -739,11 +735,6 @@ class TestAchievementValidation:
 
         called_doc = mock_collection.insert_one.call_args[0][0]
         assert called_doc["achievement"]["tier"] == tier
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestAchievementStats
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestAchievementStats:
@@ -886,14 +877,14 @@ class TestAchievementStats:
                 "user_name": "John Doe",
                 "user_image": "https://example.com/avatar.jpg",
                 "achievement_count": 25,
-                "latest_achievement": datetime.now(UTC),
+                "latest_achievement": datetime.now(),
             },
             {
                 "user_id": ObjectId(),
                 "user_name": "Jane Smith",
                 "user_image": None,
                 "achievement_count": 20,
-                "latest_achievement": datetime.now(UTC),
+                "latest_achievement": datetime.now(),
             },
         ]
         mock_collection.aggregate.return_value = _cursor(*expected_results)
@@ -916,7 +907,7 @@ class TestAchievementStats:
                 "user_id": ObjectId(),
                 "user_name": "John Doe",
                 "achievement_count": 15,
-                "latest_achievement": datetime.now(UTC),
+                "latest_achievement": datetime.now(),
             }
         ]
         mock_collection.aggregate.return_value = _cursor(*expected_results)
@@ -991,11 +982,6 @@ class TestAchievementStats:
         assert isinstance(cutoff, datetime)
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestLeaderboardBehaviour
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestLeaderboardBehaviour:
     """Tests for leaderboard ordering, type filtering, and limit enforcement."""
 
@@ -1009,19 +995,19 @@ class TestLeaderboardBehaviour:
                 "user_id": ObjectId(),
                 "user_name": "Top",
                 "achievement_count": 50,
-                "latest_achievement": datetime.now(UTC),
+                "latest_achievement": datetime.now(),
             },
             {
                 "user_id": ObjectId(),
                 "user_name": "Middle",
                 "achievement_count": 30,
-                "latest_achievement": datetime.now(UTC),
+                "latest_achievement": datetime.now(),
             },
             {
                 "user_id": ObjectId(),
                 "user_name": "Bottom",
                 "achievement_count": 10,
-                "latest_achievement": datetime.now(UTC),
+                "latest_achievement": datetime.now(),
             },
         ]
         mock_collection.aggregate.return_value = _cursor(*results)
@@ -1111,11 +1097,6 @@ class TestLeaderboardBehaviour:
         pipeline = mock_collection.aggregate.call_args[0][0]
         limit_stages = [s for s in pipeline if "$limit" in s]
         assert limit_stages[0]["$limit"] == limit
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# TestEdgeCases
-# ──────────────────────────────────────────────────────────────────────────────
 
 
 class TestEdgeCases:
@@ -1230,11 +1211,6 @@ class TestEdgeCases:
         assert called_filter["earnedAt"] is None
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestConcurrentProgress
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestConcurrentProgress:
     """Tests for mixed earned/unearned state across multiple achievements in one call."""
 
@@ -1342,11 +1318,6 @@ class TestConcurrentProgress:
         assert result["results"] == []
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestAchievementTypes
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestAchievementTypes:
     """Tests for specific achievement types."""
 
@@ -1437,15 +1408,9 @@ class TestAchievementTypes:
                 assert result["earned_count"] == 0
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# TestFactoryVariants
-# ──────────────────────────────────────────────────────────────────────────────
-
-
 class TestFactoryVariants:
     """
     Parametrized coverage of all specialised factory classes.
-
     Verifies that each factory produces a document whose type, tier, and
     progress target match the expected schema for that achievement category,
     and that the document can be round-tripped through track_progress without
