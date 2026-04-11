@@ -50,7 +50,7 @@ from pydantic import (
     model_validator,
 )
 
-from app.schemas.common import Pagination
+from .common import Pagination
 
 # ============================================================================
 # Webhook Provider Schemas

@@ -20,7 +20,7 @@ from pydantic import (
     model_validator,
 )
 
-from app.schemas.common import PaginatedLinks, Pagination
+from .common import PaginatedLinks, Pagination
 
 # =============================================================================
 # Course Media Schemas
@@ -211,7 +211,6 @@ class CourseLesson(BaseModel):
     id: str = Field(
         ...,
         description="Lesson identifier",
-        # FIX: Allow underscores in ID
         pattern=r"^les_[a-zA-Z0-9_]+$",
         examples=["les_grammar_intro"],
     )
@@ -236,7 +235,6 @@ class CourseLesson(BaseModel):
         None,
         alias="resourceId",
         description="Associated resource identifier",
-        # FIX: Allow underscores in ID
         pattern=r"^res_[a-zA-Z0-9_]+$",
         examples=["res_grammar_123"],
     )
@@ -292,7 +290,6 @@ class CourseModule(BaseModel):
     id: str = Field(
         ...,
         description="Module identifier",
-        # FIX: Allow underscores in ID
         pattern=r"^mod_[a-zA-Z0-9_]+$",
         examples=["mod_grammar_basics"],
     )
@@ -360,7 +357,6 @@ class CourseModulesResponse(BaseModel):
         None,
         alias="courseId",
         description="Course identifier",
-        # FIX: Allow underscores in ID
         pattern=r"^crs_[a-zA-Z0-9_]+$",
     )
     course_title: str | None = Field(
@@ -394,7 +390,6 @@ class Course(BaseModel):
     id: str = Field(
         ...,
         description="Course identifier",
-        # FIX: Allow underscores in ID
         pattern=r"^crs_[a-zA-Z0-9_]+$",
         examples=["crs_english_101"],
     )
@@ -689,14 +684,12 @@ class Enrollment(BaseModel):
         ...,
         alias="userId",
         description="User identifier",
-        # FIX: Allow underscores in ID
         pattern=r"^usr_[a-zA-Z0-9_]+$",
     )
     course_id: str = Field(
         ...,
         alias="courseId",
         description="Course identifier",
-        # FIX: Allow underscores in ID
         pattern=r"^crs_[a-zA-Z0-9_]+$",
     )
     course_title: str | None = Field(
@@ -817,7 +810,6 @@ class CourseFilterParams(BaseModel):
     @model_validator(mode="after")
     def validate_price_range(self) -> "CourseFilterParams":
         """Validate price range."""
-        # FIX: Replaced '&' with 'and' and corrected logic flow
         if (
             self.price_range_min is not None
             and self.price_range_max is not None
@@ -841,7 +833,6 @@ class LessonProgress(BaseModel):
         ...,
         alias="lessonId",
         description="Lesson identifier",
-        # FIX: Allow underscores in ID
         pattern=r"^les_[a-zA-Z0-9_]+$",
     )
     is_completed: bool = Field(..., alias="isCompleted", description="Lesson completed")
@@ -860,7 +851,6 @@ class ModuleProgress(BaseModel):
         ...,
         alias="moduleId",
         description="Module identifier",
-        # FIX: Allow underscores in ID
         pattern=r"^mod_[a-zA-Z0-9_]+$",
     )
     module_title: str = Field(..., alias="moduleTitle", description="Module title")
@@ -889,7 +879,6 @@ class CourseProgressDetail(BaseModel):
         ...,
         alias="courseId",
         description="Course identifier",
-        # FIX: Allow underscores in ID
         pattern=r"^crs_[a-zA-Z0-9_]+$",
     )
     course_title: str = Field(..., alias="courseTitle", description="Course title")

@@ -19,7 +19,7 @@ Package Structure:
     - webhooks.py: Webhook handling
 
 Usage Examples:
-    from app.schemas import (
+    from schemas import (
         UserProfile,
         AuthResponse,
         ResourceListResponse,
@@ -37,7 +37,7 @@ Usage Examples:
 # Common Schemas
 # ============================================================================
 
-from app.schemas.common import (
+from .common import (
     # Error schemas
     ProblemDetail,
     ProblemDetailError,
@@ -59,7 +59,7 @@ from app.schemas.common import (
 # Authentication Schemas
 # ============================================================================
 
-from app.schemas.auth import (
+from .auth import (
     # Registration
     RegistrationRequest,
     PhoneVerificationRequest,
@@ -80,7 +80,7 @@ from app.schemas.auth import (
 # User Profile Schemas
 # ============================================================================
 
-from app.schemas.users import (
+from .users import (
     # Profile
     UserProfile,
     UserProfileUpdate,
@@ -98,7 +98,7 @@ from app.schemas.users import (
 # Progress Tracking Schemas
 # ============================================================================
 
-from app.schemas.progress import (
+from .progress import (
     # Overall progress
     OverallProgress,
     UserProgressSummary,
@@ -116,7 +116,7 @@ from app.schemas.progress import (
 # Resource Management Schemas
 # ============================================================================
 
-from app.schemas.resources import (
+from .resources import (
     # Base resources
     Resource,
     ResourceDetail,
@@ -131,15 +131,6 @@ from app.schemas.resources import (
     ResourceContribution,
     ResourceContributionResponse,
     ContributionData,
-    # AI queries
-    AIQueryRequest,
-    AIQueryResponse,
-    AIQueryData,
-    AIQueryContext,
-    AIQuerySource,
-    AIQueryMetadata,
-    # Webhooks
-    PaymentWebhookPayload,
     # Filtering
     ResourceFilterParams,
 )
@@ -148,7 +139,7 @@ from app.schemas.resources import (
 # Course Management Schemas
 # ============================================================================
 
-from app.schemas.courses import (
+from .courses import (
     # Courses
     Course,
     CourseListResponse,
@@ -177,7 +168,7 @@ from app.schemas.courses import (
 # Admin Analytics Schemas
 # ============================================================================
 
-from app.schemas.admin import (
+from .admin import (
     # Dashboard
     AnalyticsDashboard,
     AnalyticsSummary,
@@ -199,7 +190,7 @@ from app.schemas.admin import (
 # Health Check Schemas
 # ============================================================================
 
-from app.schemas.health import (
+from .health import (
     HealthStatus,
     ServiceStatus,
     HealthMetrics,
@@ -210,7 +201,14 @@ from app.schemas.health import (
 # AI Interaction Schemas
 # ============================================================================
 
-from app.schemas.ai_interactions import (
+from .ai_interactions import (
+    # AI queries
+    AIQueryRequest,
+    AIQueryResponse,
+    AIQueryData,
+    AIQueryContext,
+    AIQuerySource,
+    AIQueryMetadata,
     # Interactions
     AIInteraction,
     AIInteractionListResponse,
@@ -232,7 +230,7 @@ from app.schemas.ai_interactions import (
 # Webhook Schemas
 # ============================================================================
 
-from app.schemas.webhooks import (
+from .webhooks import (
     # Webhook payloads
     PaymentWebhookPayload,
     StripeWebhookData,

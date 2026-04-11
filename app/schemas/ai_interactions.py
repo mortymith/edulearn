@@ -45,7 +45,7 @@ from pydantic import (
 
 # Try to import Pagination, provide fallback if not available
 try:
-    from app.schemas.common import Pagination
+    from .common import Pagination
 except ImportError:
     # Fallback Pagination model for testing
     class Pagination(BaseModel):
@@ -57,6 +57,206 @@ except ImportError:
         has_prev: bool = Field(False, alias="hasPrev")
 
         model_config = ConfigDict(populate_by_name=True)
+
+
+# =============================================================================
+# AI Query Schemas
+# =============================================================================
+class AIQueryContext(BaseModel):
+    """Context for AI query."""
+
+    course_id: str | None = Field(
+        None,
+        alias="courseId",
+        description="Course context",
+        pattern=r"^crs_[a-zA-Z0-9_]+$",  # FIXED: Added underscore to pattern
+    )
+    resource_id: str | None = Field(
+        None,
+        alias="resourceId",
+        description="Resource context",
+        pattern=r"^res_[a-zA-Z0-9_]+$",  # FIXED: Added underscore to pattern
+    )
+    page_number: int | None = Field(
+        None, alias="pageNumber", description="Page number within resource", ge=1
+    )
+    selected_text: str | None = Field(
+        None,
+        alias="selectedText",
+        description="Selected text the user is asking about",
+        max_length=1000,
+    )
+    previous_query_id: str | None = Field(
+        None,
+        alias="previousQueryId",
+        description="Previous query ID for conversation context",
+        pattern=r"^aiq_[a-zA-Z0-9_]+$",  # FIXED: Added underscore to pattern
+    )
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class AIQueryRequest(BaseModel):
+    """AI query request schema."""
+
+    query: str = Field(
+        ..., description="Natural language question", min_length=3, max_length=2000
+    )
+    context: AIQueryContext | None = Field(None, description="Query context")
+    language: str = Field(
+        "en",
+        description="Response language",
+        examples=["en", "es", "fr", "zh", "ar"],
+    )
+    response_format: str = Field(
+        "text",
+        alias="responseFormat",
+        description="Response format",
+        examples=["text", "markdown", "json"],
+    )
+    include_sources: bool = Field(
+        True,
+        alias="includeSources",
+        description="Include source references in response",
+    )
+    step_by_step: bool = Field(
+        False, alias="stepByStep", description="Request step-by-step explanation"
+    )
+
+    @field_validator("language")
+    @classmethod
+    def validate_language(cls, v: str) -> str:
+        """Validate language code."""
+        allowed = ["en", "es", "fr", "zh", "ar"]
+        if v not in allowed:
+            raise ValueError(f"Language must be one of: {', '.join(allowed)}")
+        return v
+
+    @field_validator("response_format")
+    @classmethod
+    def validate_response_format(cls, v: str) -> str:
+        """Validate response format."""
+        allowed = ["text", "markdown", "json"]
+        if v not in allowed:
+            raise ValueError(f"Response format must be one of: {', '.join(allowed)}")
+        return v
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "query": "Explain the difference between present perfect and past simple",
+                "context": {
+                    "courseId": "crs_english_101",
+                    "resourceId": "res_grammar_123",
+                    "pageNumber": 45,
+                },
+                "language": "en",
+                "responseFormat": "markdown",
+                "stepByStep": True,
+            }
+        },
+        populate_by_name=True,
+    )
+
+
+class AIQuerySource(BaseModel):
+    """Source reference for AI response."""
+
+    resource_id: str = Field(
+        ...,
+        alias="resourceId",
+        description="Source resource identifier",
+        pattern=r"^res_[a-zA-Z0-9_]+$",  # FIXED: Added underscore to pattern
+    )
+    title: str = Field(..., description="Source title")
+    page_number: int | None = Field(
+        None, alias="pageNumber", description="Page number within resource", ge=1
+    )
+    excerpt: str | None = Field(None, description="Relevant excerpt")
+    relevance: float = Field(
+        ..., description="Relevance score (0-1)", ge=0, le=1, examples=[0.95]
+    )
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class AIQueryMetadata(BaseModel):
+    """Metadata about AI response."""
+
+    model: str | None = Field(None, description="AI model used")
+    tokens_used: int | None = Field(
+        None, alias="tokensUsed", description="Number of tokens used", ge=0
+    )
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class AIQueryData(BaseModel):
+    """Data portion of AI query response."""
+
+    answer: str = Field(..., description="AI-generated answer")
+    sources: list[AIQuerySource] | None = Field(None, description="Source references")
+    confidence: float | None = Field(
+        None, description="Confidence score (0-1)", ge=0, le=1
+    )
+    suggestions: list[str] | None = Field(None, description="Follow-up suggestions")
+    related_questions: list[str] | None = Field(
+        None, alias="relatedQuestions", description="Related questions to explore"
+    )
+    metadata: AIQueryMetadata | None = Field(None, description="Response metadata")
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class AIQueryResponse(BaseModel):
+    """AI query response schema."""
+
+    success: bool = Field(True, description="Indicates query success")
+    data: AIQueryData = Field(..., description="AI response data")
+    processing_time: int = Field(
+        ...,
+        alias="processingTime",
+        description="Processing time in milliseconds",
+        ge=0,
+    )
+    query_id: str = Field(
+        ...,
+        alias="queryId",
+        description="Unique query identifier",
+        pattern=r"^aiq_[a-zA-Z0-9_]+$",  # FIXED: Added underscore to pattern
+    )
+    remaining_queries: int | None = Field(
+        None,
+        alias="remainingQueries",
+        description="Remaining queries for today",
+        ge=0,
+    )
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "success": True,
+                "data": {
+                    "answer": "The present perfect tense connects past actions to the present...",
+                    "sources": [
+                        {
+                            "resourceId": "res_grammar_123",
+                            "title": "English Grammar Guide",
+                            "pageNumber": 45,
+                            "relevance": 0.95,
+                        }
+                    ],
+                    "confidence": 0.95,
+                    "suggestions": ["Practice with these exercises"],
+                    "relatedQuestions": ["When do we use present perfect continuous?"],
+                },
+                "processingTime": 1250,
+                "queryId": "aiq_abc123def",
+                "remainingQueries": 42,
+            }
+        },
+        populate_by_name=True,
+    )
 
 
 # ============================================================================

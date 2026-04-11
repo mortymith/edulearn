@@ -165,7 +165,7 @@ class RegistrationRequest(BaseModel):
         examples=["en", "es", "fr", "zh", "ar"],
     )
     timezone: str | None = Field(
-        None,
+        "Africa/Addis_Ababa",
         description="IANA timezone identifier",
         examples=["America/New_York", "Europe/London", "Asia/Tokyo"],
         pattern=r"^[A-Za-z_]+/[A-Za-z_]+$",
@@ -203,6 +203,9 @@ class RegistrationRequest(BaseModel):
         """
         if len(v) < 8:
             raise ValueError("Password must be at least 8 characters long")
+
+        if len(v) > 128:
+            raise ValueError("Password must not exceed 128 characters")
 
         if not re.search(r"[A-Z]", v):
             raise ValueError("Password must contain at least one uppercase letter")
@@ -448,9 +451,7 @@ class AuthData(BaseModel):
     user_id: str = Field(
         ...,
         alias="userId",
-        description="Unique user identifier",
-        pattern=r"^usr_[a-zA-Z0-9]+$",
-        examples=["usr_12345abcde"],
+        description="Unique user identifier which is UUID",
     )
     access_token: str = Field(
         ...,
