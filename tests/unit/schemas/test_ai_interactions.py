@@ -32,6 +32,12 @@ from app.schemas.ai_interactions import (
     AIInteractionListResponse,
     AIInteractionMetadata,
     AIInteractionSource,
+    AIQueryContext,
+    AIQueryData,
+    AIQueryMetadata,
+    AIQueryRequest,
+    AIQueryResponse,
+    AIQuerySource,
     AIUsageStats,
     Pagination,
 )
@@ -209,6 +215,500 @@ def valid_feedback_request_data():
 def valid_feedback_request_object(valid_feedback_request_data):
     """Provide valid AIFeedbackRequest instance."""
     return AIFeedbackRequest(**valid_feedback_request_data)
+
+
+# =============================================================================
+# AIQueryContext Tests
+# =============================================================================
+class TestAIQueryContext:
+    """Test suite for AIQueryContext schema."""
+
+    def test_valid_context(self):
+        """Test valid context."""
+        instance = AIQueryContext(
+            courseId="crs_english_101",
+            resourceId="res_grammar_123",
+            pageNumber=45,
+            selectedText="Selected text",
+            previousQueryId="aiq_previous123",
+        )
+
+        assert instance.course_id == "crs_english_101"
+
+    @pytest.mark.parametrize(
+        "page_number,is_valid",
+        [
+            (1, True),
+            (100, True),
+            (0, False),
+            (-1, False),
+        ],
+    )
+    def test_page_number_validation(self, page_number, is_valid):
+        """Test page_number must be >= 1."""
+        data = {"pageNumber": page_number}
+
+        if is_valid:
+            instance = AIQueryContext(**data)
+            assert instance.page_number == page_number
+        else:
+            with pytest.raises(ValidationError):
+                AIQueryContext(**data)
+
+    def test_selected_text_max_length(self):
+        """Test selected_text max_length constraint."""
+        long_text = "a" * 1001
+
+        with pytest.raises(ValidationError):
+            AIQueryContext(selectedText=long_text)
+
+    def test_selected_text_valid_length(self):
+        """Test selected_text valid length."""
+        text = "a" * 1000
+
+        instance = AIQueryContext(selectedText=text)
+        assert len(instance.selected_text) == 1000
+
+    def test_all_fields_optional(self):
+        """Test all fields are optional."""
+        instance = AIQueryContext()
+
+        assert instance.course_id is None
+        assert instance.resource_id is None
+        assert instance.page_number is None
+        assert instance.selected_text is None
+        assert instance.previous_query_id is None
+
+    def test_invalid_course_id_pattern(self):
+        """Test invalid course_id pattern."""
+        with pytest.raises(ValidationError):
+            AIQueryContext(courseId="invalid")
+
+    def test_invalid_resource_id_pattern(self):
+        """Test invalid resource_id pattern."""
+        with pytest.raises(ValidationError):
+            AIQueryContext(resourceId="invalid")
+
+    def test_invalid_previous_query_id_pattern(self):
+        """Test invalid previous_query_id pattern."""
+        with pytest.raises(ValidationError):
+            AIQueryContext(previousQueryId="invalid")
+
+
+# =============================================================================
+# AIQueryRequest Tests
+# =============================================================================
+class TestAIQueryRequest:
+    """Test suite for AIQueryRequest schema."""
+
+    @pytest.mark.parametrize(
+        "query,is_valid",
+        [
+            ("Short query", True),
+            ("a" * 2000, True),
+            ("ab", False),
+            ("a" * 2001, False),
+            ("", False),
+        ],
+    )
+    def test_query_length(self, query, is_valid):
+        """Test query length constraints."""
+        data = {"query": query}
+
+        if is_valid:
+            instance = AIQueryRequest(**data)
+            assert instance.query == query
+        else:
+            with pytest.raises(ValidationError):
+                AIQueryRequest(**data)
+
+    @pytest.mark.parametrize(
+        "language,is_valid",
+        [
+            ("en", True),
+            ("es", True),
+            ("fr", True),
+            ("zh", True),
+            ("ar", True),
+            ("de", False),
+            ("", False),
+        ],
+    )
+    def test_language_validation(self, language, is_valid):
+        """Test language allowed values."""
+        data = {"query": "test", "language": language}
+
+        if is_valid:
+            instance = AIQueryRequest(**data)
+            assert instance.language == language
+        else:
+            with pytest.raises(ValidationError):
+                AIQueryRequest(**data)
+
+    @pytest.mark.parametrize(
+        "response_format,is_valid",
+        [
+            ("text", True),
+            ("markdown", True),
+            ("json", True),
+            ("invalid", False),
+            ("", False),
+        ],
+    )
+    def test_response_format_validation(self, response_format, is_valid):
+        """Test response_format allowed values."""
+        data = {"query": "test", "responseFormat": response_format}
+
+        if is_valid:
+            instance = AIQueryRequest(**data)
+            assert instance.response_format == response_format
+        else:
+            with pytest.raises(ValidationError):
+                AIQueryRequest(**data)
+
+    class TestDefaultValues:
+        """Test default values."""
+
+        def test_language_default(self):
+            """Test language defaults to en."""
+            instance = AIQueryRequest(query="test")
+            assert instance.language == "en"
+
+        def test_response_format_default(self):
+            """Test response_format defaults to text."""
+            instance = AIQueryRequest(query="test")
+            assert instance.response_format == "text"
+
+        def test_include_sources_default(self):
+            """Test include_sources defaults to True."""
+            instance = AIQueryRequest(query="test")
+            assert instance.include_sources is True
+
+        def test_step_by_step_default(self):
+            """Test step_by_step defaults to False."""
+            instance = AIQueryRequest(query="test")
+            assert instance.step_by_step is False
+
+    class TestEdgeCases:
+        """Test edge cases."""
+
+        def test_context_optional(self):
+            """Test context is optional."""
+            instance = AIQueryRequest(query="test")
+            assert instance.context is None
+
+
+# =============================================================================
+# AIQuerySource Tests
+# =============================================================================
+class TestAIQuerySource:
+    """Test suite for AIQuerySource schema."""
+
+    def test_valid_source(self):
+        """Test valid source."""
+        instance = AIQuerySource(
+            resourceId="res_grammar_123",
+            title="English Grammar Guide",
+            pageNumber=45,
+            excerpt="The present perfect tense connects past actions",
+            relevance=0.95,
+        )
+
+        assert instance.resource_id == "res_grammar_123"
+
+    @pytest.mark.parametrize(
+        "relevance,is_valid",
+        [
+            (0, True),
+            (0.5, True),
+            (1, True),
+            (-0.1, False),
+            (1.1, False),
+        ],
+    )
+    def test_relevance_range(self, relevance, is_valid):
+        """Test relevance must be between 0 and 1."""
+        data = {"resourceId": "res_123", "title": "Test", "relevance": relevance}
+
+        if is_valid:
+            instance = AIQuerySource(**data)
+            assert instance.relevance == relevance
+        else:
+            with pytest.raises(ValidationError):
+                AIQuerySource(**data)
+
+    def test_page_number_optional(self):
+        """Test page_number is optional."""
+        instance = AIQuerySource(
+            resourceId="res_123",
+            title="Test",
+            relevance=0.5,
+        )
+
+        assert instance.page_number is None
+
+    def test_excerpt_optional(self):
+        """Test excerpt is optional."""
+        instance = AIQuerySource(
+            resourceId="res_123",
+            title="Test",
+            relevance=0.5,
+        )
+
+        assert instance.excerpt is None
+
+    def test_invalid_resource_id_pattern(self):
+        """Test invalid resource_id pattern."""
+        with pytest.raises(ValidationError):
+            AIQuerySource(
+                resourceId="invalid",
+                title="Test",
+                relevance=0.5,
+            )
+
+    def test_page_number_zero_invalid(self):
+        """Test page_number zero is invalid."""
+        with pytest.raises(ValidationError):
+            AIQuerySource(
+                resourceId="res_123",
+                title="Test",
+                pageNumber=0,
+                relevance=0.5,
+            )
+
+
+# =============================================================================
+# AIQueryData Tests
+# =============================================================================
+class TestAIQueryData:
+    """Test suite for AIQueryData schema."""
+
+    def test_valid_data(self):
+        """Test valid query data."""
+        instance = AIQueryData(
+            answer="The present perfect tense connects past actions to the present...",
+            sources=[],
+            confidence=0.95,
+            suggestions=["Practice exercises", "Review examples"],
+            relatedQuestions=["What about past continuous?"],
+        )
+
+        assert instance.answer is not None
+
+    @pytest.mark.parametrize(
+        "confidence,is_valid",
+        [
+            (0, True),
+            (0.95, True),
+            (1, True),
+            (None, True),
+            (-0.1, False),
+            (1.1, False),
+        ],
+    )
+    def test_confidence_range(self, confidence, is_valid):
+        """Test confidence must be between 0 and 1."""
+        data = {"answer": "test"}
+        if confidence is not None:
+            data["confidence"] = confidence
+
+        if is_valid:
+            instance = AIQueryData(**data)
+            if confidence is not None:
+                assert instance.confidence == confidence
+        else:
+            with pytest.raises(ValidationError):
+                AIQueryData(**data)
+
+    def test_sources_optional(self):
+        """Test sources is optional."""
+        instance = AIQueryData(answer="test")
+        assert instance.sources is None
+
+    def test_suggestions_optional(self):
+        """Test suggestions is optional."""
+        instance = AIQueryData(answer="test")
+        assert instance.suggestions is None
+
+    def test_related_questions_optional(self):
+        """Test related_questions is optional."""
+        instance = AIQueryData(answer="test")
+        assert instance.related_questions is None
+
+    def test_metadata_optional(self):
+        """Test metadata is optional."""
+        instance = AIQueryData(answer="test")
+        assert instance.metadata is None
+
+    def test_serialization(self):
+        """Test serialization."""
+        instance = AIQueryData(
+            answer="test",
+            confidence=0.95,
+        )
+
+        json_str = instance.model_dump_json()
+        parsed = json.loads(json_str)
+
+        assert parsed["answer"] == "test"
+        assert parsed["confidence"] == 0.95
+
+
+# =============================================================================
+# AIQueryResponse Tests
+# =============================================================================
+class TestAIQueryResponse:
+    """Test suite for AIQueryResponse schema."""
+
+    def test_valid_response(self):
+        """Test valid AI query response."""
+        data = AIQueryData(answer="Test answer")
+
+        response = AIQueryResponse(
+            success=True,
+            data=data,
+            processingTime=1250,
+            queryId="aiq_abc123def",
+            remainingQueries=42,
+        )
+
+        assert response.success is True
+        assert response.processing_time == 1250
+
+    @pytest.mark.parametrize(
+        "processing_time,is_valid",
+        [
+            (0, True),
+            (1250, True),
+            (-1, False),
+        ],
+    )
+    def test_processing_time_validation(self, processing_time, is_valid):
+        """Test processing_time must be >= 0."""
+        data = AIQueryData(answer="test")
+
+        if is_valid:
+            response = AIQueryResponse(
+                success=True,
+                data=data,
+                processingTime=processing_time,
+                queryId="aiq_123",
+            )
+            assert response.processing_time == processing_time
+        else:
+            with pytest.raises(ValidationError):
+                AIQueryResponse(
+                    success=True,
+                    data=data,
+                    processingTime=processing_time,
+                    queryId="aiq_123",
+                )
+
+    def test_query_id_pattern(self):
+        """Test query_id pattern validation."""
+        data = AIQueryData(answer="test")
+
+        with pytest.raises(ValidationError):
+            AIQueryResponse(
+                success=True,
+                data=data,
+                processingTime=100,
+                queryId="invalid",
+            )
+
+    def test_remaining_queries_optional(self):
+        """Test remaining_queries is optional."""
+        data = AIQueryData(answer="test")
+
+        response = AIQueryResponse(
+            success=True,
+            data=data,
+            processingTime=100,
+            queryId="aiq_123",
+        )
+
+        assert response.remaining_queries is None
+
+    def test_remaining_queries_zero_valid(self):
+        """Test remaining_queries zero is valid."""
+        data = AIQueryData(answer="test")
+
+        response = AIQueryResponse(
+            success=True,
+            data=data,
+            processingTime=100,
+            queryId="aiq_123",
+            remainingQueries=0,
+        )
+
+        assert response.remaining_queries == 0
+
+    def test_remaining_queries_negative_invalid(self):
+        """Test remaining_queries negative is invalid."""
+        data = AIQueryData(answer="test")
+
+        with pytest.raises(ValidationError):
+            AIQueryResponse(
+                success=True,
+                data=data,
+                processingTime=100,
+                queryId="aiq_123",
+                remainingQueries=-1,
+            )
+
+    def test_serialization(self):
+        """Test serialization."""
+        data = AIQueryData(answer="test")
+
+        response = AIQueryResponse(
+            success=True,
+            data=data,
+            processingTime=100,
+            queryId="aiq_123",
+        )
+
+        json_str = response.model_dump_json(by_alias=True)
+        parsed = json.loads(json_str)
+
+        assert parsed["success"] is True
+        assert parsed["queryId"] == "aiq_123"
+
+
+# =============================================================================
+# AIQueryMetadata Tests
+# =============================================================================
+class TestAIQueryMetadata:
+    """Test suite for AIQueryMetadata schema."""
+
+    def test_valid_metadata(self):
+        """Test valid metadata."""
+        instance = AIQueryMetadata(
+            model="gpt-4",
+            tokensUsed=1000,
+        )
+
+        assert instance.model == "gpt-4"
+        assert instance.tokens_used == 1000
+
+    def test_model_optional(self):
+        """Test model is optional."""
+        instance = AIQueryMetadata()
+        assert instance.model is None
+
+    def test_tokens_used_optional(self):
+        """Test tokens_used is optional."""
+        instance = AIQueryMetadata()
+        assert instance.tokens_used is None
+
+    def test_tokens_used_zero_valid(self):
+        """Test tokens_used zero is valid."""
+        instance = AIQueryMetadata(tokensUsed=0)
+        assert instance.tokens_used == 0
+
+    def test_tokens_used_negative_invalid(self):
+        """Test tokens_used negative is invalid."""
+        with pytest.raises(ValidationError):
+            AIQueryMetadata(tokensUsed=-1)
 
 
 # ============================================================================

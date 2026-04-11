@@ -1,6 +1,5 @@
 """
 pytest configuration and shared fixtures for repository tests.
-
 This file provides common fixtures, mock helpers, and test utilities
 used across all repository test modules.
 """
@@ -8,7 +7,7 @@ used across all repository test modules.
 import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from app.repositories import (
@@ -38,62 +37,78 @@ from tests.factories import (
     VideoResourceFactory,
 )
 
-# =============================================================================
-# Mock Collection Fixtures
-# =============================================================================
+# ==============================================================================
+# Mock Collection & Database Fixtures
+# ==============================================================================
+
+
+def _create_mock_cursor():
+    """Create a mock async cursor that supports chaining and awaitable to_list()."""
+    cursor = AsyncMock()
+    cursor.to_list.return_value = []
+    cursor.sort.return_value = cursor
+    cursor.skip.return_value = cursor
+    cursor.limit.return_value = cursor
+    return cursor
 
 
 @pytest.fixture
 def mock_collection():
     """
-    Create a mock MongoDB collection.
-
-    The base Repository calls ALL collection methods synchronously
-    (find_one, update_one, etc. are plain pymongo calls, not coroutines),
-    so every method must be a plain Mock — NOT AsyncMock.
+    Create a mock MongoDB collection with async-compatible methods.
+    All DB operations in the new base.py are `await`ed, so we use AsyncMock.
     """
-    collection = MagicMock()
-    collection.find_one = Mock()
-    collection.find = Mock()
-    collection.insert_one = Mock()
-    collection.insert_many = Mock()
-    collection.update_one = Mock()
-    collection.update_many = Mock()
-    collection.delete_one = Mock()
-    collection.delete_many = Mock()
-    collection.count_documents = Mock()
-    collection.aggregate = Mock()
-    return collection
+    coll = AsyncMock()
+    coll.find_one.return_value = None
+    coll.insert_one.return_value = Mock(inserted_id=ObjectId())
+    coll.insert_many.return_value = Mock(inserted_ids=[ObjectId(), ObjectId()])
+    coll.update_one.return_value = Mock(modified_count=0, upserted_id=None)
+    coll.update_many.return_value = Mock(modified_count=0)
+    coll.delete_one.return_value = Mock(deleted_count=0)
+    coll.delete_many.return_value = Mock(deleted_count=0)
+    coll.count_documents.return_value = 0
+    coll.distinct.return_value = []
+    coll.bulk_write.return_value = Mock(
+        inserted_count=0, modified_count=0, deleted_count=0
+    )
+    coll.create_index.return_value = "test_index"
+
+    # Cursor mocks for find, aggregate, list_indexes
+    mock_cursor = _create_mock_cursor()
+    coll.find.return_value = mock_cursor
+    coll.aggregate.return_value = mock_cursor
+    coll.list_indexes.return_value = mock_cursor
+
+    return coll
 
 
 @pytest.fixture
 def mock_db(mock_collection):
     """Create a mock database whose subscript always returns mock_collection."""
-    db = MagicMock()
-    db.__getitem__ = Mock(return_value=mock_collection)
-    db.get_collection = Mock(return_value=mock_collection)
-    db.users = mock_collection
+    db = AsyncMock()
+    db.__getitem__.return_value = mock_collection
+    db.get_collection.return_value = mock_collection
+    db.users = mock_collection  # Legacy alias for some tests
     db.name = "test_db"
-    db.client = Mock()
+    db.client = AsyncMock()  # Supports `async with db.client.start_session()`
     return db
+
+
+# ==============================================================================
+# Repository & Sample Data Fixtures
+# ==============================================================================
 
 
 @pytest.fixture
 def user_repository(mock_db, mock_collection):
-    """
-    Create a UserRepository and pin its collection to mock_collection.
-
-    Pinning is necessary because UserRepository.__init__ calls db["users"]
-    once at construction time, and without pinning the repo could hold a
-    stale sub-mock that the test never configured.
-    """
+    """Create a UserRepository and pin its collection to mock_collection."""
     repo = UserRepository(mock_db, enable_audit=False)
     repo.collection = mock_collection
     return repo
 
 
 @pytest.fixture
-def freeze_time():
+def freeze_time(monkeypatch):
     """Freeze datetime.now() inside the users module to a fixed instant."""
     frozen = datetime(2024, 6, 1, 12, 0, 0)
     with patch("app.repositories.users.datetime") as mock_dt:
@@ -118,7 +133,6 @@ def sample_user():
 def sample_user_with_devices():
     """Return a sample user dict that already has two active devices."""
     user = UserFactory.build(_id=ObjectId("507f1f77bcf86cd799439011"))
-    # UserFactory.build() returns a plain dict — use key assignment, not attr
     user["activeDevices"] = [
         {
             "deviceId": "device_001",
@@ -146,13 +160,7 @@ def resource_repository(mock_db):
 
 @pytest.fixture
 def sample_video():
-    """
-    Create a sample video resource document via the factory.
-
-    ``get_resource_stats`` accesses ``resource['audit']['createdAt']``
-    directly, so we ensure the ``audit`` sub-document is always present
-    regardless of what the factory emits.
-    """
+    """Create a sample video resource document via the factory."""
     doc = VideoResourceFactory.build(
         _id=ObjectId("507f1f77bcf86cd799439011"),
         status="published",
@@ -163,13 +171,7 @@ def sample_video():
 
 @pytest.fixture
 def sample_quiz():
-    """
-    Create a sample quiz resource document with 5 questions.
-
-    Built inline to avoid ``QuizResourceFactory.with_questions()`` which
-    internally calls ``factory_boy``'s ``create()`` strategy and requires
-    a live MongoDB ``collection`` argument.
-    """
+    """Create a sample quiz resource document with 5 questions."""
     return build_quiz_doc(num_questions=5)
 
 
@@ -281,10 +283,7 @@ def repository_factory(mock_db):
 def reset_global_factory():
     """
     Reset the global _default_factory between every test.
-
-    Without this, state leaks between TestGlobalFactoryFunctions tests,
-    causing test_get_repository_factory_without_init to find a factory
-    that was set by a previous test.
+    Prevents state leakage between TestGlobalFactoryFunctions tests.
     """
     import app.repositories.factories as fmod
 
@@ -527,10 +526,14 @@ def sample_earned_achievement():
     )
 
 
+# ==============================================================================
+# Helper Functions
+# ==============================================================================
+
+
 def build_quiz_doc(num_questions: int = 5) -> dict:
     """
-    Build a raw quiz document dict suitable as a ``find_one`` return value.
-
+    Build a raw quiz document dict suitable as a `find_one` return value.
     Avoids ``QuizResourceFactory.with_questions()`` which requires a live
     MongoDB collection when called outside of an integration-test context.
     """

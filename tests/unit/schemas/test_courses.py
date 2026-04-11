@@ -1225,7 +1225,6 @@ class TestEdgeCases:
 
     def test_progress_detail_with_many_modules(self):
         """Test progress detail with many modules (boundary check)."""
-        # FIX: Ensure completionPercentage does not exceed 100
         modules = [
             ModuleProgress(
                 moduleId=f"mod_{i}",

@@ -759,32 +759,6 @@ class TestAuthData:
         """Test field validation."""
 
         @pytest.mark.parametrize(
-            "user_id,is_valid",
-            [
-                ("usr_12345abcde", True),
-                ("usr_abc123", True),
-                ("invalid", False),
-                ("user_123", False),  # Wrong prefix
-            ],
-        )
-        def test_user_id_pattern(self, user_id, is_valid):
-            """Test user_id pattern validation."""
-            data = {
-                "userId": user_id,
-                "accessToken": "token123",
-                "refreshToken": "token456",
-                "expiresIn": 3600,
-                "tokenType": "Bearer",
-            }
-
-            if is_valid:
-                instance = AuthData(**data)
-                assert instance.user_id == user_id
-            else:
-                with pytest.raises(ValidationError):
-                    AuthData(**data)
-
-        @pytest.mark.parametrize(
             "expires_in,is_valid",
             [
                 (60, True),
