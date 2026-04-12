@@ -28,7 +28,7 @@ A modern, production-ready REST API built with **FastAPI** and **MongoDB**, foll
 | Category | Technology |
 |----------|-----------|
 | **Framework** | FastAPI ≥0.135.1 |
-| **Database** | MongoDB (Motor ≥3.7.1, PyMongo ≥4.16.0) |
+| **Database** | MongoDB (PyMongo ≥4.16.0) |
 | **Authentication** | PyJWT ≥2.12.1, Passlib ≥1.7.4, bcrypt ≥5.0.0 |
 | **Testing** | pytest ≥9.0.2, pytest-asyncio, pytest-cov, pytest-mock |
 | **Test Data** | factory-boy ≥3.3.3, Faker ≥40.8.0 |
@@ -43,7 +43,7 @@ A modern, production-ready REST API built with **FastAPI** and **MongoDB**, foll
 
 ```
 ├── app/
-│   ├── core/                 # Config, settings, security constants
+│   ├── core/                 # Config, settings, security and constants
 │   ├── routes/               # API endpoint handlers (thin controllers)
 │   ├── repositories/         # Data access layer (MongoDB operations)
 │   ├── schemas/              # Pydantic models for validation & serialization

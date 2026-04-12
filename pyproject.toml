@@ -10,7 +10,6 @@ dependencies = [
     "python-multipart>=0.0.22",    # Support for form parsing and file uploads
     # --- Database (MongoDB) ---
     "pymongo>=4.16.0",             # Sync driver for MongoDB
-    "motor>=3.7.1",                # Async driver for MongoDB (Motor)
     # --- Security & Authentication ---
     "argon2-cffi>=23.1.0",         # Password hashing backend
     "pyjwt>=2.12.1",               # JWT token generation and verification
@@ -43,7 +42,7 @@ line-length = 88
 respect-gitignore = true
 
 # Files/directories Ruff should analyze
-src = ["src", "tests"]
+src = ["apps", "tests"]
 
 # Exclude common generated folders
 exclude = [
