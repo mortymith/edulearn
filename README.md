@@ -211,7 +211,7 @@ ruff check . && ruff format . --check
 
 ## 🔐 Security Highlights
 
-- ✅ Passwords hashed with **bcrypt** via Passlib
+- ✅ Passwords hashed with argon2
 - ✅ JWT tokens with configurable expiration & refresh logic
 - ✅ Environment-based secrets management (no hardcoded credentials)
 - ✅ CORS, rate limiting, and input validation ready for production
