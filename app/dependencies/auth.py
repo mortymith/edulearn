@@ -1,31 +1,29 @@
 """
 Authentication dependencies: token extraction, validation, and user state checks.
 """
-from typing import Optional, Annotated
 
-from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+import logging
+from typing import Annotated
+
 from bson import ObjectId
-
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.security import jwt_handler
 from app.schemas.common import ProblemDetail
-import logging
 
 logger = logging.getLogger(__name__)
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
 async def get_raw_token(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme)
-) -> Optional[str]:
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> str | None:
     """Extract raw JWT string from Authorization header."""
     return credentials.credentials if credentials else None
 
 
-async def get_current_user(
-    raw_token: Optional[str] = Depends(get_raw_token)
-) -> dict:
+async def get_current_user(raw_token: str | None = Depends(get_raw_token)) -> dict:
     """Validate JWT access token and return decoded payload."""
     if not raw_token:
         raise HTTPException(
@@ -54,8 +52,9 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+
 async def get_current_active_user(
-    current_user: Annotated[dict, Depends(get_current_user)]
+    current_user: Annotated[dict, Depends(get_current_user)],
 ) -> dict:
     """Ensure the authenticated user's account is active."""
     account_status = current_user.get("status", "active")
@@ -71,8 +70,9 @@ async def get_current_active_user(
         )
     return current_user
 
+
 async def get_current_user_oid(
-    current_user: Annotated[dict, Depends(get_current_active_user)]
+    current_user: Annotated[dict, Depends(get_current_active_user)],
 ) -> ObjectId:
     """
     Extract and validate MongoDB ObjectId from JWT 'sub' claim.
@@ -105,7 +105,7 @@ async def get_current_user_oid(
 
 
 async def get_current_admin_user(
-    current_user: Annotated[dict, Depends(get_current_active_user)]
+    current_user: Annotated[dict, Depends(get_current_active_user)],
 ) -> dict:
     """
     Restricts access to endpoints requiring administrator or content manager privileges.
@@ -138,7 +138,7 @@ async def get_current_admin_user(
 
 
 async def get_current_admin_or_analyst(
-    current_user: Annotated[dict, Depends(get_current_active_user)]
+    current_user: Annotated[dict, Depends(get_current_active_user)],
 ) -> dict:
     """
     Restricts access to endpoints requiring `admin` or `analyst` role claims.
@@ -167,5 +167,3 @@ async def get_current_admin_or_analyst(
         )
 
     return current_user
-
-

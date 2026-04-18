@@ -3,34 +3,40 @@ Router for OpenAPI tag: Resources
 Implements endpoints: listResources, getResource, contributeResource, deleteResource
 Generated from OpenAPI spec v1.0.0 - EduLearn API
 """
+
 from __future__ import annotations
 
 import hashlib
-from bson import ObjectId
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
-from fastapi.responses import JSONResponse, Response
-from typing import Annotated, List, Optional
+from typing import Annotated
 
+from bson import ObjectId
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    UploadFile,
+    status,
+)
+from fastapi.responses import JSONResponse, Response
+
+from app.dependencies.auth import get_current_admin_user, get_current_user_oid
+from app.dependencies.services import get_resource_service
+from app.schemas.common import ProblemDetail
 
 # Pre-generated imports (DO NOT modify these layers)
 from app.schemas.resources import (
-    ResourceListResponse,
-    ResourceDetail,
     ResourceContribution,
     ResourceContributionResponse,
+    ResourceDetail,
     ResourceFilterParams,
+    ResourceListResponse,
 )
-from app.schemas.common import ProblemDetail
 from app.services.resource_service import (
     ResourceService,
-    ResourceNotFoundError,
-    AccessDeniedError,
-    ContributionError,
 )
-from app.dependencies.services import get_resource_service
-from app.dependencies.auth import get_current_user_oid, get_current_admin_user
-from app.schemas.common import  ProblemDetail
-from app.utils.logging import logger
 
 # Router definition - MUST match OpenAPI tag exactly
 router = APIRouter(
@@ -49,6 +55,7 @@ router = APIRouter(
     },
 )
 
+
 # ============================================================================
 # Endpoint: GET /resources (listResources)
 # ============================================================================
@@ -56,20 +63,23 @@ router = APIRouter(
     "/",
     operation_id="listResources",
     responses={
-        200: {"model": ResourceListResponse, "description": "Resources retrieved successfully"},
+        200: {
+            "model": ResourceListResponse,
+            "description": "Resources retrieved successfully",
+        },
         304: {"description": "Not modified (conditional GET with If-None-Match)"},
     },
     description=(
         "Retrieves a paginated list of educational resources with comprehensive filtering.\n\n"
         "**Search Syntax:**\n"
-        "- `\"exact phrase\"` - exact match\n"
+        '- `"exact phrase"` - exact match\n'
         "- `+required -excluded` - boolean operators\n"
         "- `subject:math` - field-specific search"
     ),
 )
 async def list_resources(
     params: Annotated[ResourceFilterParams, Depends()],
-    if_none_match: Annotated[Optional[str], Header(alias="If-None-Match")] = None,
+    if_none_match: Annotated[str | None, Header(alias="If-None-Match")] = None,
     user_id: Annotated[ObjectId, Depends(get_current_user_oid)] = ...,
     service: Annotated[ResourceService, Depends(get_resource_service)] = ...,
 ) -> Response:
@@ -78,16 +88,16 @@ async def list_resources(
     Implements conditional GET via `If-None-Match` header.
     """
     result = await service.list_resources(params, user_id=user_id)
-    
+
     # Generate ETag based on total items count (simple invalidation strategy)
     etag_payload = f"count_{result.pagination.total_items}"
     etag_value = hashlib.sha256(etag_payload.encode()).hexdigest()[:16]
     etag = f'W/"{etag_value}"'
-    
+
     # Conditional GET check
     if if_none_match and etag in if_none_match:
         return Response(status_code=status.HTTP_304_NOT_MODIFIED)
-    
+
     response = JSONResponse(
         status_code=status.HTTP_200_OK,
         content=result.model_dump(mode="json", by_alias=True),
@@ -106,7 +116,10 @@ async def list_resources(
     "/{resource_id}",
     operation_id="getResource",
     responses={
-        200: {"model": ResourceDetail, "description": "Resource retrieved successfully"},
+        200: {
+            "model": ResourceDetail,
+            "description": "Resource retrieved successfully",
+        },
         403: {"model": ProblemDetail, "description": "Access denied"},
         404: {"model": ProblemDetail, "description": "Resource not found"},
     },
@@ -135,7 +148,7 @@ async def get_resource(
                 instance=f"/resources/{resource_id}",
             ),
         )
-        
+
     return await service.get_resource(oid, user_id)
 
 
@@ -147,14 +160,17 @@ async def get_resource(
     operation_id="contributeResource",
     status_code=status.HTTP_202_ACCEPTED,
     responses={
-        202: {"model": ResourceContributionResponse, "description": "Contribution submitted for review"},
+        202: {
+            "model": ResourceContributionResponse,
+            "description": "Contribution submitted for review",
+        },
         413: {"model": ProblemDetail, "description": "File too large (max 100MB)"},
     },
     description=(
         "Allows users to contribute new resources for admin review.\n\n"
         "**Contribution Process:**\n"
         "1. Submit resource with metadata and optional file/URL\n"
-        "2. Resource enters \"pending_review\" status\n"
+        '2. Resource enters "pending_review" status\n'
         "3. Admin reviews within 48 hours\n"
         "4. Contributor notified of decision"
     ),
@@ -164,15 +180,15 @@ async def contribute_resource(
     title: Annotated[str, Form()],
     resource_type: Annotated[str, Form(alias="type")],
     content_license: Annotated[str, Form(alias="license")],
-    description: Annotated[Optional[str], Form()] = None,
-    education_level: Annotated[Optional[str], Form(alias="educationLevel")] = None,
-    exam_type: Annotated[Optional[str], Form(alias="examType")] = None,
-    subject: Annotated[Optional[str], Form()] = None,
-    course_id: Annotated[Optional[str], Form(alias="courseId")] = None,
-    tags: Annotated[Optional[List[str]], Form()] = None,
-    file: Annotated[Optional[UploadFile], File()] = None,
-    external_url: Annotated[Optional[str], Form(alias="externalUrl")] = None,
-    notes: Annotated[Optional[str], Form()] = None,
+    description: Annotated[str | None, Form()] = None,
+    education_level: Annotated[str | None, Form(alias="educationLevel")] = None,
+    exam_type: Annotated[str | None, Form(alias="examType")] = None,
+    subject: Annotated[str | None, Form()] = None,
+    course_id: Annotated[str | None, Form(alias="courseId")] = None,
+    tags: Annotated[list[str] | None, Form()] = None,
+    file: Annotated[UploadFile | None, File()] = None,
+    external_url: Annotated[str | None, Form(alias="externalUrl")] = None,
+    notes: Annotated[str | None, Form()] = None,
     user_id: Annotated[ObjectId, Depends(get_current_user_oid)] = ...,
     service: Annotated[ResourceService, Depends(get_resource_service)] = ...,
 ) -> ResourceContributionResponse:
@@ -184,7 +200,7 @@ async def contribute_resource(
     file_bytes = None
     if file:
         file_bytes = await file.read()
-    
+
     # 2. Construct Pydantic model for validation
     contribution_data = {
         "title": title,
@@ -200,7 +216,7 @@ async def contribute_resource(
         "externalUrl": external_url,
         "notes": notes,
     }
-    
+
     try:
         # Validate against ResourceContribution schema
         contribution = ResourceContribution(**contribution_data)
@@ -257,7 +273,7 @@ async def delete_resource(
                 instance=f"/resources/{resource_id}",
             ),
         )
-        
+
     # Pass 'admin' role explicitly since access is already gated by get_current_admin_user
     await service.delete_resource(oid, requester_role="admin")
     return Response(status_code=status.HTTP_204_NO_CONTENT)

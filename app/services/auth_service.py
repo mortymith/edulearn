@@ -121,7 +121,7 @@ class AuthService:
 
         now = datetime.now(UTC)
         otp = "123456" or security_utils.generate_verification_code()
-        hashed_otp =  password_handler.hash_password(otp)
+        hashed_otp = password_handler.hash_password(otp)
         expires_at = now + timedelta(minutes=5)
 
         # Store missing spec fields (educationLevel, examType) in profile
@@ -277,9 +277,9 @@ class AuthService:
                                     "$and": [
                                         {"$eq": ["$$vc.code", target_code["code"]]},
                                         {"$ne": ["$$vc.verified", True]},
-                                        {"$gt": ["$$vc.expiresAt", now]}
+                                        {"$gt": ["$$vc.expiresAt", now]},
                                     ]
-                                }
+                                },
                             }
                         }
                     }
@@ -299,65 +299,66 @@ class AuthService:
                                         "$cond": {
                                             "if": {
                                                 "$and": [
-                                                    {"$eq": ["$$vc.code", target_code["code"]]},
+                                                    {
+                                                        "$eq": [
+                                                            "$$vc.code",
+                                                            target_code["code"],
+                                                        ]
+                                                    },
                                                     {"$ne": ["$$vc.verified", True]},
-                                                    {"$gt": ["$$vc.expiresAt", now]}
+                                                    {"$gt": ["$$vc.expiresAt", now]},
                                                 ]
                                             },
                                             "then": {
                                                 "$mergeObjects": [
                                                     "$$vc",
-                                                    {"verified": True}
+                                                    {"verified": True},
                                                 ]
                                             },
-                                            "else": "$$vc"
+                                            "else": "$$vc",
                                         }
-                                    }
+                                    },
                                 }
                             },
-                            "else": "$verificationCodes"
+                            "else": "$verificationCodes",
                         }
                     },
-
                     # 3. Set phoneVerified ONLY if OTP matched
                     "phoneVerified": {
                         "$cond": {
                             "if": "$_otpMatched",
                             "then": True,
-                            "else": "$phoneVerified"
+                            "else": "$phoneVerified",
                         }
                     },
-
                     # 4. Promote status ONLY if OTP matched
                     "status": {
                         "$cond": {
                             "if": {
                                 "$and": [
                                     "$_otpMatched",
-                                    {"$eq": ["$status", "pending_verification"]}
+                                    {"$eq": ["$status", "pending_verification"]},
                                 ]
                             },
                             "then": "active",
-                            "else": "$status"
+                            "else": "$status",
                         }
                     },
-
                     # 5. Update timestamp ONLY if OTP matched
                     "timestamps.updated": {
                         "$cond": {
                             "if": "$_otpMatched",
                             "then": now,
-                            "else": "$timestamps.updated"
+                            "else": "$timestamps.updated",
                         }
-                    }
+                    },
                 }
             },
             {
                 # 6. Cleanup temporary field
                 "$unset": "_otpMatched"
-            }
+            },
         ]
-
 
         # Execute the aggregation pipeline update
         result = await self.user_repo.collection.update_one({"_id": user_id}, pipeline)

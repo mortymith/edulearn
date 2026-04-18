@@ -3,36 +3,31 @@ Router for OpenAPI tag: Users
 Implements endpoints: getUserProfile, updateUserProfile, listUserDevices, removeUserDevice
 Generated from OpenAPI spec v1.0.0 - EduLearn API
 """
+
 from __future__ import annotations
 
 import hashlib
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from typing import Annotated
+
+from bson import ObjectId
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.responses import JSONResponse, Response
-from typing import Optional, Annotated
 
 # Async PyMongo (v4.9+ native async)
-from pymongo.asynchronous.database import AsyncDatabase
-from bson import ObjectId
+from app.core.exceptions import ProblemDetail
+from app.dependencies.auth import get_current_active_user
+from app.dependencies.services import get_user_service
+from app.schemas.common import ProblemDetail
 
 # Pre-generated imports (DO NOT modify these layers)
 from app.schemas.users import (
+    UserDevicesResponse,
     UserProfile,
     UserProfileUpdate,
-    UserDevicesResponse,
 )
-from app.schemas.common import ProblemDetail, SuccessResponse
 from app.services.user_service import (
     UserService,
-    UserNotFoundError,
-    EmailConflictError,
-    DeviceNotFoundError,
 )
-from app.dependencies.database import get_db
-from app.dependencies.auth import get_current_active_user
-from app.dependencies.services import get_user_service
-from app.core.exceptions import ProblemDetail
-from app.utils.logging import logger
-
 
 # Router definition - MUST match OpenAPI tag exactly
 router = APIRouter(
@@ -43,7 +38,10 @@ router = APIRouter(
         401: {"model": ProblemDetail, "description": "Authentication required"},
         403: {"model": ProblemDetail, "description": "Insufficient permissions"},
         404: {"model": ProblemDetail, "description": "Resource not found"},
-        409: {"model": ProblemDetail, "description": "Conflict (e.g., duplicate email)"},
+        409: {
+            "model": ProblemDetail,
+            "description": "Conflict (e.g., duplicate email)",
+        },
         422: {"model": ProblemDetail, "description": "Semantic validation error"},
         500: {"model": ProblemDetail, "description": "Internal server error"},
         503: {"model": ProblemDetail, "description": "Service unavailable"},
@@ -100,8 +98,14 @@ async def get_current_user_oid(
             "model": UserProfile,
             "description": "User profile retrieved successfully",
             "headers": {
-                "ETag": {"schema": {"type": "string"}, "description": "Entity tag for caching"},
-                "Cache-Control": {"schema": {"type": "string"}, "description": "Caching directive"},
+                "ETag": {
+                    "schema": {"type": "string"},
+                    "description": "Entity tag for caching",
+                },
+                "Cache-Control": {
+                    "schema": {"type": "string"},
+                    "description": "Caching directive",
+                },
             },
         },
         304: {"description": "Not modified (conditional GET with If-None-Match)"},
@@ -113,7 +117,7 @@ async def get_current_user_oid(
     ),
 )
 async def get_user_profile(
-    if_none_match: Annotated[Optional[str], Header(alias="If-None-Match")] = None,
+    if_none_match: Annotated[str | None, Header(alias="If-None-Match")] = None,
     user_id: Annotated[ObjectId, Depends(get_current_user_oid)] = ...,
     service: Annotated[UserService, Depends(get_user_service)] = ...,
 ) -> Response:
@@ -122,18 +126,18 @@ async def get_user_profile(
     Implements RFC 7232 Conditional GET semantics per OpenAPI spec `x-cache-ttl: 300`.
     """
     profile = await service.get_profile(user_id)
-    
+
     # Generate deterministic ETag based on profile versioning fields
     # Uses last_login fallback for cache invalidation on profile updates
     version_seed = profile.last_login or profile.created_at
     etag_payload = f"{profile.user_id}:{version_seed.isoformat()}"
     etag_value = hashlib.sha256(etag_payload.encode()).hexdigest()[:16]
     etag = f'W/"{etag_value}"'
-    
+
     # Conditional GET check
     if if_none_match and etag in if_none_match:
         return Response(status_code=status.HTTP_304_NOT_MODIFIED)
-    
+
     response = JSONResponse(
         status_code=status.HTTP_200_OK,
         content=profile.model_dump(mode="json", by_alias=True),
@@ -153,8 +157,14 @@ async def get_user_profile(
         200: {"model": UserProfile, "description": "Profile updated successfully"},
         400: {"model": ProblemDetail, "description": "Validation error"},
         401: {"model": ProblemDetail, "description": "Authentication required"},
-        409: {"model": ProblemDetail, "description": "Email already in use by another account"},
-        422: {"model": ProblemDetail, "description": "Unprocessable entity - semantic validation error"},
+        409: {
+            "model": ProblemDetail,
+            "description": "Email already in use by another account",
+        },
+        422: {
+            "model": ProblemDetail,
+            "description": "Unprocessable entity - semantic validation error",
+        },
     },
     description=(
         "Partially updates the authenticated user's profile information.\n\n"
@@ -206,7 +216,10 @@ async def list_user_devices(
     responses={
         204: {"description": "Device successfully removed"},
         401: {"model": ProblemDetail, "description": "Authentication required"},
-        404: {"model": ProblemDetail, "description": "Device not found or already removed"},
+        404: {
+            "model": ProblemDetail,
+            "description": "Device not found or already removed",
+        },
     },
     description=(
         "Revokes a specific device's push tokens & session tracking.\n\n"

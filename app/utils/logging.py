@@ -2,18 +2,21 @@
 Structured logging configuration.
 Provides a pre-configured logger instance for the application.
 """
+
 import json
 import logging
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from app.core.settings import settings
 
 
 class JSONFormatter(logging.Formatter):
     """Produces JSON-formatted log records optimized for production log aggregators."""
+
     def format(self, record: logging.LogRecord) -> str:
         log_data = {
-            "timestamp": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(),
+            "timestamp": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "message": record.getMessage(),
@@ -27,9 +30,17 @@ class JSONFormatter(logging.Formatter):
         # Attach custom extra fields (e.g., request_id, user_id)
         for key, value in record.__dict__.items():
             if key not in log_data and key not in (
-                "args", "exc_info", "exc_text", "stack_info", "msg",
-                "created", "relativeCreated", "thread", "threadName",
-                "processName", "process"
+                "args",
+                "exc_info",
+                "exc_text",
+                "stack_info",
+                "msg",
+                "created",
+                "relativeCreated",
+                "thread",
+                "threadName",
+                "processName",
+                "process",
             ):
                 log_data[key] = value
         return json.dumps(log_data, default=str)

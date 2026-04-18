@@ -3,29 +3,31 @@ Router for OpenAPI tag: Authentication
 Implements endpoints: registerUser, verifyPhoneNumber, loginUser, refreshToken, logoutUser
 Generated from OpenAPI spec v1.0.0 - EduLearn API
 """
+
 from __future__ import annotations
+
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse, Response
-from typing import Optional, Annotated
+
+from app.core.exceptions import ProblemDetail
+from app.dependencies.auth import get_current_active_user, get_raw_token
+from app.dependencies.rate_limit import get_rate_limit_headers
+from app.dependencies.services import get_auth_service
 
 # Pre-generated imports (DO NOT modify these layers)
 from app.schemas.auth import (
-    RegistrationRequest,
-    PhoneVerificationRequest,
-    LoginRequest,
-    RefreshTokenRequest,
-    LogoutRequest,
     AuthResponse,
+    LoginRequest,
+    LogoutRequest,
+    PhoneVerificationRequest,
+    RefreshTokenRequest,
+    RegistrationRequest,
     TokenResponse,
 )
 from app.schemas.common import ProblemDetail, SuccessResponse
 from app.services.auth_service import AuthService, VerificationCodeError
-from app.dependencies.services import get_auth_service
-from app.dependencies.auth import get_current_active_user, get_raw_token
-from app.dependencies.rate_limit import get_rate_limit_headers
-from app.core.exceptions import ProblemDetail
-from app.utils.logging import logger
 
 # Router definition - MUST match OpenAPI tag exactly
 router = APIRouter(
@@ -44,6 +46,7 @@ router = APIRouter(
         503: {"model": ProblemDetail, "description": "Service unavailable"},
     },
 )
+
 
 # ============================================================================
 # Endpoint: POST /auth/register (registerUser)
@@ -86,8 +89,8 @@ async def register_user(
     Register a new user with phone number authentication.
     """
     result = await service.register(data)
-    print('*'*50)
-    
+    print("*" * 50)
+
     response = JSONResponse(
         status_code=status.HTTP_201_CREATED,
         content=result.model_dump(mode="json", by_alias=True),
@@ -104,7 +107,10 @@ async def register_user(
     "/verify",
     operation_id="verifyPhoneNumber",
     responses={
-        200: {"model": SuccessResponse, "description": "Phone number verified successfully"},
+        200: {
+            "model": SuccessResponse,
+            "description": "Phone number verified successfully",
+        },
         401: {"model": ProblemDetail, "description": "Invalid verification code"},
         410: {"model": ProblemDetail, "description": "Verification code has expired"},
         429: {"model": ProblemDetail, "description": "Too many verification attempts"},
@@ -129,7 +135,7 @@ async def verify_phone_number(
         )
         response.headers.update(rate_limit_headers)
         return response
-        
+
     except VerificationCodeError as e:
         # Custom handling for expired codes (410 Gone) per OpenAPI spec
         if e.status_code == 410:
@@ -158,12 +164,24 @@ async def verify_phone_number(
             "model": AuthResponse,
             "description": "Successfully authenticated",
             "headers": {
-                "X-RateLimit-Remaining": {"schema": {"type": "integer"}, "description": "Remaining requests"},
-                "X-RateLimit-Limit": {"schema": {"type": "integer"}, "description": "Rate limit ceiling"},
-                "X-RateLimit-Reset": {"schema": {"type": "integer"}, "description": "Window reset timestamp"},
+                "X-RateLimit-Remaining": {
+                    "schema": {"type": "integer"},
+                    "description": "Remaining requests",
+                },
+                "X-RateLimit-Limit": {
+                    "schema": {"type": "integer"},
+                    "description": "Rate limit ceiling",
+                },
+                "X-RateLimit-Reset": {
+                    "schema": {"type": "integer"},
+                    "description": "Window reset timestamp",
+                },
             },
         },
-        401: {"model": ProblemDetail, "description": "Invalid credentials or account locked"},
+        401: {
+            "model": ProblemDetail,
+            "description": "Invalid credentials or account locked",
+        },
         429: {"model": ProblemDetail, "description": "Too many login attempts"},
     },
     description=(
@@ -183,7 +201,7 @@ async def login_user(
     """
     client_ip = request.client.host if request.client else "127.0.0.1"
     result = await service.login(data, ip_address=client_ip)
-    
+
     response = JSONResponse(
         status_code=status.HTTP_200_OK,
         content=result.model_dump(mode="json", by_alias=True),
@@ -200,7 +218,10 @@ async def login_user(
     operation_id="refreshToken",
     responses={
         200: {"model": TokenResponse, "description": "New access token generated"},
-        401: {"model": ProblemDetail, "description": "Invalid or expired refresh token"},
+        401: {
+            "model": ProblemDetail,
+            "description": "Invalid or expired refresh token",
+        },
     },
     description=(
         "Obtains a new access token using a valid refresh token.\n\n"
@@ -242,9 +263,9 @@ async def refresh_token(
 async def logout_user(
     request: Request,
     current_user: Annotated[dict, Depends(get_current_active_user)],
-    raw_token: Annotated[Optional[str], Depends(get_raw_token)],
+    raw_token: Annotated[str | None, Depends(get_raw_token)],
     service: Annotated[AuthService, Depends(get_auth_service)],
-    logout_data: Annotated[Optional[LogoutRequest], Header()] = None,
+    logout_data: Annotated[LogoutRequest | None, Header()] = None,
 ) -> Response:
     """
     Logout user and invalidate sessions.
@@ -252,15 +273,15 @@ async def logout_user(
     """
     user_id = current_user.get("sub", "")
     device_id = request.headers.get("X-Device-Id")
-    
+
     await service.logout(
         user_id=user_id,
         request=logout_data,
         current_token=raw_token,
         device_id=device_id,
     )
-    
+
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-__all__=['router']
+__all__ = ["router"]

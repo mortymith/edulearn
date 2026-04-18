@@ -3,19 +3,20 @@ Router for OpenAPI tag: Health
 Implements endpoints: healthCheck
 Generated from OpenAPI spec v1.0.0 - EduLearn API
 """
+
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Response, status
 from typing import Annotated
 
+from fastapi import APIRouter, Depends, Query, Response, status
+
 # Async PyMongo (v4.9+ native async)
-from pymongo.asynchronous.database import AsyncDatabase
+from app.dependencies.services import get_health_service
+from app.schemas.common import ProblemDetail
 
 # Pre-generated imports
 from app.schemas.health import HealthStatus
 from app.services.health_service import HealthService
-from app.dependencies.services import get_health_service
-from app.schemas.common import ProblemDetail
 
 # Router definition - MUST match OpenAPI tag exactly
 router = APIRouter(

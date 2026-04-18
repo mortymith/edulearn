@@ -2,10 +2,11 @@
 Rate limiting dependency for FastAPI.
 Injects X-RateLimit-* headers into responses.
 """
+
 import time
 from collections import defaultdict
+
 from fastapi import Request
-from app.core.settings import settings
 
 # Thread-safe in-memory sliding window counter
 # 🔍 In production, replace with Redis/Valkey for distributed consistency
@@ -13,14 +14,12 @@ _rate_limit_store: defaultdict[str, list[float]] = defaultdict(list)
 
 
 async def get_rate_limit_headers(
-    request: Request,
-    limit: int = 100,
-    period: int = 60
+    request: Request, limit: int = 100, period: int = 60
 ) -> dict[str, str]:
     """
     FastAPI dependency that calculates rate limits and returns headers.
     Automatically applied to endpoints requiring rate limiting.
-    
+
     Args:
         request: FastAPI Request object (auto-injected)
         limit: Max requests allowed in the window

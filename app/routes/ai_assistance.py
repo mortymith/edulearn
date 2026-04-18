@@ -3,27 +3,24 @@ Router for OpenAPI tag: AI Assistance
 Implements endpoints: submitAIQuery
 Generated from OpenAPI spec v1.0.0 - EduLearn API
 """
+
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
 from typing import Annotated
 
-# Async PyMongo (v4.9+ native async)
-from pymongo.asynchronous.database import AsyncDatabase
 from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+
+# Async PyMongo (v4.9+ native async)
+from app.dependencies.auth import get_current_active_user
+from app.dependencies.services import get_ai_service
 
 # Pre-generated imports (DO NOT modify these layers)
 from app.schemas.ai_interactions import AIQueryRequest, AIQueryResponse
+from app.schemas.common import ProblemDetail
 from app.services.ai_service import (
     AIService,
-    AIQueryLimitError,
-    AIModelTimeoutError,
-    AIGenerationError,
 )
-from app.dependencies.services import get_ai_service
-from app.dependencies.auth import get_current_active_user
-from app.schemas.common import ProblemDetail
-from app.utils.logging import logger
 
 # Router definition - MUST match OpenAPI tag exactly
 router = APIRouter(
@@ -37,6 +34,7 @@ router = APIRouter(
         503: {"model": ProblemDetail, "description": "AI service unavailable"},
     },
 )
+
 
 # ============================================================================
 # Endpoint: POST /ai/query (submitAIQuery)
@@ -97,10 +95,10 @@ async def submit_ai_query(
                 detail="JWT 'sub' claim does not match expected user ID format",
             ),
         )
-    
+
     # Convert to ObjectId for repository interaction
     user_id = ObjectId(sub.removeprefix("usr_"))
-    
+
     # Extract User Tier (defaults to 'free' if claim is missing)
     user_tier = current_user.get("tier", "free")
 

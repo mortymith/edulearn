@@ -3,23 +3,23 @@ Router for OpenAPI tag: Admin
 Implements endpoints: getAnalytics, deleteResource
 Generated from OpenAPI spec v1.0.0 - EduLearn API
 """
+
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
-from typing import Annotated, Optional
+from typing import Annotated
+
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
 
 # Async PyMongo (v4.9+ native async)
-from pymongo.asynchronous.database import AsyncDatabase
-from bson import ObjectId
+from app.dependencies.auth import get_current_admin_user
+from app.dependencies.services import get_admin_service, get_resource_repo
+from app.repositories.resources import ResourceRepository
 
 # Pre-generated imports (DO NOT modify these layers)
 from app.schemas.admin import AnalyticsDashboard, AnalyticsQueryParams
-from app.services.admin_service import AdminService
-from app.repositories.resources import ResourceRepository
-from app.dependencies.database import get_db
-from app.dependencies.auth import get_current_admin_user
 from app.schemas.common import ProblemDetail
-from app.dependencies.services import get_admin_service,get_resource_repo
+from app.services.admin_service import AdminService
 
 # Router definition - MUST match OpenAPI tag exactly
 router = APIRouter(
@@ -36,6 +36,7 @@ router = APIRouter(
     },
 )
 
+
 # ============================================================================
 # Endpoint: GET /admin/analytics (getAnalytics)
 # ============================================================================
@@ -43,7 +44,10 @@ router = APIRouter(
     "/analytics",
     operation_id="getAnalytics",
     responses={
-        200: {"model": AnalyticsDashboard, "description": "Analytics data retrieved successfully"},
+        200: {
+            "model": AnalyticsDashboard,
+            "description": "Analytics data retrieved successfully",
+        },
         400: {"model": ProblemDetail, "description": "Validation error"},
         401: {"model": ProblemDetail, "description": "Authentication required"},
         403: {"model": ProblemDetail, "description": "Insufficient permissions"},

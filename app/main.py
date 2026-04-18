@@ -1,17 +1,21 @@
 """
 FastAPI Application Factory & Lifespan Management.
 """
+
+import logging
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pymongo import AsyncMongoClient
-from app.core.settings import settings
-from app.routes import register_routes,TAG_METADATA
+
 from app.core.exceptions import register_exception_handlers
-import logging
+from app.core.settings import settings
+from app.routes import TAG_METADATA, register_routes
 
 logging.basicConfig(level=settings.LOG_LEVEL.value)
 logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -28,6 +32,7 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down EduLearn API...")
     await app.state.client.close()
     logger.info("MongoDB connection closed")
+
 
 def create_app() -> FastAPI:
     app = FastAPI(
@@ -54,6 +59,7 @@ def create_app() -> FastAPI:
     register_routes(app)
 
     return app
+
 
 # Create app instance for uvicorn
 app = create_app()

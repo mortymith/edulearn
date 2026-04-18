@@ -3,28 +3,27 @@ Router for OpenAPI tag: Courses
 Implements endpoints: getCourse, getCourseModules
 Generated from OpenAPI spec v1.0.0 - EduLearn API
 """
+
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Path, status
 from typing import Annotated
 
-# Async PyMongo (v4.9+ native async)
-from pymongo.asynchronous.database import AsyncDatabase
 from bson import ObjectId
+from fastapi import APIRouter, Depends, Path
+
+# Async PyMongo (v4.9+ native async)
+from app.dependencies.auth import get_current_user_oid
+from app.dependencies.services import get_course_service
+from app.schemas.common import ProblemDetail
 
 # Pre-generated imports (DO NOT modify these layers)
 from app.schemas.courses import (
     Course,
     CourseModulesResponse,
 )
-from app.schemas.common import ProblemDetail
 from app.services.course_service import (
     CourseService,
-    CourseNotFoundError,
 )
-from app.dependencies.services import get_course_service
-from app.dependencies.auth import get_current_user_oid
-from app.schemas.common import ProblemDetail
 
 # Router definition - MUST match OpenAPI tag exactly
 router = APIRouter(
@@ -44,7 +43,6 @@ router = APIRouter(
 # ============================================================================
 # Dependency Factories & Helpers
 # ============================================================================
-
 
 
 # ============================================================================

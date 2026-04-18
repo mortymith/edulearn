@@ -2,14 +2,18 @@
 RFC 7807 Exception Handlers.
 Maps FastAPI & domain exceptions to standardized Problem Detail responses.
 """
-from fastapi import FastAPI, Request, HTTPException
-from fastapi.responses import JSONResponse
-from fastapi.exceptions import RequestValidationError
-from app.schemas.common import ProblemDetail
-from app.services.auth_service import AuthServiceError
+
 import logging
 
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app.schemas.common import ProblemDetail
+from app.services.auth_service import AuthServiceError
+
 logger = logging.getLogger(__name__)
+
 
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(HTTPException)
@@ -26,7 +30,9 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(RequestValidationError)
-    async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    async def validation_exception_handler(
+        request: Request, exc: RequestValidationError
+    ):
         errors = [
             {
                 "field": ".".join(str(loc) for loc in err["loc"] if loc != "body"),
